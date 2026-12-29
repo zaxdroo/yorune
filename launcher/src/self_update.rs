@@ -1,6 +1,8 @@
 //! Looks on GitHub for a newer launcher and client, and puts them in place when asked to.
 //! Everything comes over HTTPS from this project's releases, and a file is only used when its checksum matches.
 use crate::lang::Msg;
+use crate::logbook::{detail, good, info, problem};
+use crate::win::{size, span};
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::Sender;
@@ -131,6 +133,8 @@ pub fn install(release: Release, tell: Sender<News>, wake: impl Fn() + Send + 's
             wake();
         };
         let last = std::cell::Cell::new(0.0f32);
+        let began = std::time::Instant::now();
+        info("Update", format!("Downloading {}", release.url));
         let zip = get(&release.url, MOST, &|got, all| {
             let p = got as f32 / all.unwrap_or(got).max(1) as f32;
             if p - last.get() >= 0.01 {
@@ -139,9 +143,18 @@ pub fn install(release: Release, tell: Sender<News>, wake: impl Fn() + Send + 's
             }
         });
         let done = match zip {
-            Err(_) => Err(Msg::new("The download failed. Check your internet and try again.")),
-            Ok(zip) if sha256(&zip) != release.sha256 => Err(Msg::new("The download was damaged. Try again.")),
-            Ok(zip) => std::env::current_exe().map_err(|e| Msg::raw(e.to_string())).and_then(|exe| put_in_place(&zip, &exe)),
+            Err(e) => {
+                problem("Update", format!("The download failed after {}: {e}", span(began.elapsed())));
+                Err(Msg::new("The download failed. Check your internet and try again."))
+            }
+            Ok(zip) if sha256(&zip) != release.sha256 => {
+                problem("Update", format!("Got {}, but its checksum is {} and not {}", size(zip.len() as u64), sha256(&zip), release.sha256));
+                Err(Msg::new("The download was damaged. Try again."))
+            }
+            Ok(zip) => {
+                good("Update", format!("Got {} in {}, the checksum is right ({}...)", size(zip.len() as u64), span(began.elapsed()), &release.sha256[..16]));
+                std::env::current_exe().map_err(|e| Msg::raw(e.to_string())).and_then(|exe| put_in_place(&zip, &exe))
+            }
         };
         send(match done {
             Ok(client) => News::Installed(client),
@@ -181,7 +194,8 @@ fn put_in_place(zip: &[u8], exe: &Path) -> Result<PathBuf, Msg> {
             }
             std::fs::rename(&new, file)
         });
-        if step.is_err() {
+        if let Err(e) = step {
+            problem("Update", format!("Could not replace {}: {e}. Everything is put back.", file.display()));
             let _ = std::fs::remove_file(&new);
             for (old, file) in undo.iter().rev() {
                 let _ = std::fs::remove_file(file);
@@ -189,6 +203,7 @@ fn put_in_place(zip: &[u8], exe: &Path) -> Result<PathBuf, Msg> {
             }
             return Err(blocked());
         }
+        detail("Update", format!("Put {} in place ({})", file.display(), size(data.len() as u64)));
     }
     Ok(client_file)
 }
@@ -199,7 +214,7 @@ fn with_ending(file: &Path, ending: &str) -> PathBuf {
     name.into()
 }
 
-fn sha256(data: &[u8]) -> String {
+pub fn sha256(data: &[u8]) -> String {
     let mut hash = [0u8; 32];
     let ok = unsafe { BCryptHash(BCRYPT_SHA256_ALG_HANDLE, std::ptr::null(), 0, data.as_ptr(), data.len() as u32, hash.as_mut_ptr(), 32) };
     if ok != 0 {

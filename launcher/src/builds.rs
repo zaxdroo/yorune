@@ -186,6 +186,19 @@ pub fn inspect_dll(path: &Path) -> Option<DllBuild> {
     })
 }
 
+/// The part of a .dll that an address belongs to.
+pub fn part_at(path: &Path, address: u64) -> Option<String> {
+    let b = fs::read(path).ok()?;
+    let u32_at = |o: usize| Some(u32::from_le_bytes(b.get(o..o + 4)?.try_into().ok()?) as usize);
+    let pe = u32_at(0x3C)?;
+    let first = pe + 24 + (u32_at(pe + 20)? & 0xFFFF);
+    (0..(u32_at(pe + 6)? & 0xFFFF)).map(|i| first + i * 40).find_map(|o| {
+        let (size, start) = (u32_at(o + 8)? as u64, u32_at(o + 12)? as u64);
+        let name = String::from_utf8_lossy(b.get(o..o + 8)?).trim_end_matches('\0').to_owned();
+        (start..start + size).contains(&address).then_some(name)
+    })
+}
+
 fn infer_target_version(filename: &str) -> Option<String> {
     let stem = filename.trim_end_matches(".dll").trim_end_matches(".DLL");
     let tokens: Vec<&str> = stem.split(|c: char| !c.is_ascii_digit()).filter(|s| !s.is_empty()).collect();

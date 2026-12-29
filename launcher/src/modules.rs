@@ -2,6 +2,7 @@
 //!
 //! The client keeps its settings in Configs\default.conf: it reads them when it starts and writes them when it stops.
 //! While it runs, changes go to it through module_edits.txt, and modules_live.txt says how everything is set.
+use crate::logbook::{detail, good, info, problem, warn};
 use serde::Deserialize;
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
@@ -178,6 +179,7 @@ impl Modules {
                     Some(w) => {
                         if self.live_seen != Some(w) {
                             if let Some(l) = fs::read_to_string(&path).ok().and_then(|t| self.parse_live(&t)) {
+                                self.tell_live(&l);
                                 self.live = l;
                                 self.live_seen = Some(w);
                             }
@@ -191,12 +193,20 @@ impl Modules {
             }
             None => self.link = Link::Off,
         }
+        match (was, self.link) {
+            (Link::Off | Link::Live, Link::Deaf) => detail("Modules", "The client is in the game, but has not said how its modules are set"),
+            (Link::Live | Link::Deaf, Link::Off) => info("Modules", "The client is gone: changes are kept for the next time"),
+            _ => {}
+        }
         if self.link != Link::Live {
             self.live_seen = None;
         }
         if was != Link::Off && self.link == Link::Off {
             // The client wrote its settings on the way out: put back what it never heard.
             self.reload();
+            if !self.later.is_empty() {
+                info("Modules", format!("Writing {} changes again that the client did not hear about", self.later.len()));
+            }
             for (id, v) in std::mem::take(&mut self.later) {
                 self.dirty.entry(id).or_insert(v);
                 self.dirty_since.get_or_insert_with(Instant::now);
@@ -205,6 +215,59 @@ impl Modules {
         self.sent.retain(|s| s.0.elapsed() < TOGETHER);
         if self.dirty_since.is_some_and(|t| t.elapsed() >= WAIT) {
             self.write();
+        }
+    }
+
+    /// One change in words: "Killaura Range: 3 → 4.2".
+    fn words(&self, module: &str, key: &str, old: Option<&Value>, new: &Value) -> String {
+        let kind = self.list.iter().find(|m| m.name == module).and_then(|m| m.settings.iter().find(|s| s.name == key)).map(|s| &s.kind);
+        let show = |v: &Value| match (key, kind, v) {
+            (KEY, _, v) => match key_name(v.as_i64().unwrap_or(0)) {
+                k if k.is_empty() => "no key".to_owned(),
+                k => k,
+            },
+            (_, Some(Kind::Choice { choices, .. }), v) => {
+                v.as_i64().and_then(|i| choices.get(i as usize).cloned()).unwrap_or_else(|| v.to_string())
+            }
+            (_, _, Value::Bool(b)) => if *b { "on" } else { "off" }.to_owned(),
+            (_, _, v) => v.as_f64().map_or_else(|| v.to_string(), |f| ((f * 1000.0).round() / 1000.0).to_string()),
+        };
+        let name = match key {
+            ON => String::new(),
+            KEY => " key".to_owned(),
+            k => format!(" {k}"),
+        };
+        match old.map(show).filter(|o| *o != show(new)) {
+            Some(o) if key != ON => format!("{module}{name}: {o} → {}", show(new)),
+            _ => format!("{module}{name}: {}", show(new)),
+        }
+    }
+
+    /// Writes down what is different in what the client says now.
+    fn tell_live(&self, now: &BTreeMap<(String, String), Value>) {
+        let on: Vec<String> = now.iter().filter(|(id, v)| id.1 == ON && **v == Value::Bool(true)).map(|(id, _)| id.0.clone()).collect();
+        if self.link != Link::Live {
+            let modules = now.keys().filter(|id| id.1 == ON).count();
+            good("Modules", format!("Connected to the client: {modules} modules, {} on", on.len()));
+            detail("Modules", format!("On: {}", if on.is_empty() { "none".to_owned() } else { some(&on, 200) }));
+            if modules != self.list.len() {
+                warn("Modules", format!("The launcher knows {} modules, so this client is another version", self.list.len()));
+            }
+            return;
+        }
+        // whether a module is on is in the client's own log
+        let close = |a: &Value, b: &Value| a == b || a.as_f64().zip(b.as_f64()).is_some_and(|(a, b)| (a - b).abs() < 0.0005);
+        let different = now.iter().filter(|(id, v)| id.1 != ON && self.live.get(*id).is_some_and(|o| !close(o, v)));
+        let (mut mine, mut theirs) = (Vec::new(), Vec::new());
+        for (id, v) in different {
+            let sent = self.sent.iter().any(|s| s.1 == *id && close(&s.2, v));
+            if sent { &mut mine } else { &mut theirs }.push(self.words(&id.0, &id.1, self.live.get(id), v));
+        }
+        if !mine.is_empty() {
+            detail("Modules", format!("The client took over: {}", some(&mine, 8)));
+        }
+        if !theirs.is_empty() {
+            info("Modules", format!("Changed in the game: {}", some(&theirs, 8)));
         }
     }
 
@@ -227,19 +290,31 @@ impl Modules {
                 Some(m) => m,
                 None => {
                     // Not readable as settings: leave it alone.
+                    problem("Modules", format!("{} can't be read as settings, so nothing was changed", path.display()));
                     self.trouble = true;
                     return;
                 }
             },
             None => Map::from_iter([("from".to_owned(), "Yorune".into()), ("prefix".to_owned(), ".".into())]),
         };
+        let mut told = Vec::new();
         for ((module, key), value) in &changes {
+            told.push(self.words(module, key, all.get(module).and_then(|m| m.get(key)), value));
             let entry = all.entry(module.clone()).or_insert_with(|| Value::Object(Map::new()));
             if let Some(o) = entry.as_object_mut() {
                 o.insert(key.clone(), value.clone());
             }
         }
         self.trouble = !Self::save(&path, old.as_deref(), &all);
+        if self.trouble {
+            problem("Modules", format!("Could not write {}", path.display()));
+        }
+        let how = match self.link {
+            Link::Live => "and sent to the game",
+            Link::Deaf => "for when the game is closed",
+            Link::Off => "for the next game",
+        };
+        info("Modules", format!("Changed in the launcher, {how}: {}", some(&told, 8)));
         self.saved = all;
         match self.link {
             Link::Live => {
@@ -319,6 +394,13 @@ impl Modules {
         }
         Some(out)
     }
+}
+
+/// The first few of a list, and how many more there are.
+fn some(all: &[String], most: usize) -> String {
+    let more = all.len().saturating_sub(most);
+    let first = all[..all.len() - more].join(", ");
+    if more > 0 { format!("{first} and {more} more") } else { first }
 }
 
 /// What a key is called, by its Windows number.

@@ -249,7 +249,15 @@ Open file¦Abrir archivo¦Abrir arquivo¦Ouvrir le fichier¦Datei öffnen¦От�
 Clear¦Borrar¦Limpar¦Effacer¦Leeren¦Очистить¦清除¦消去
 Filter¦Filtro¦Filtro¦Filtre¦Filter¦Фильтр¦筛选¦絞り込み
 Type to filter log lines...¦Escribe para filtrar...¦Digite para filtrar...¦Tapez pour filtrer...¦Zum Filtern tippen...¦Введите для фильтра...¦输入以筛选日志...¦入力して絞り込み...
-Errors only¦Solo errores¦Só erros¦Erreurs seules¦Nur Fehler¦Только ошибки¦仅错误¦エラーのみ
+Everything¦Todo¦Tudo¦Tout¦Alles¦Всё¦全部¦すべて
+Problems only¦Solo problemas¦Só problemas¦Problèmes seuls¦Nur Probleme¦Только проблемы¦仅问题¦問題のみ
+Details¦Detalles¦Detalhes¦Détails¦Details¦Подробно¦详细¦詳細
+Problems: {}¦Problemas: {}¦Problemas: {}¦Problèmes : {}¦Probleme: {}¦Проблем: {}¦问题：{}¦問題：{}
+Open folder¦Abrir carpeta¦Abrir pasta¦Ouvrir le dossier¦Ordner öffnen¦Открыть папку¦打开文件夹¦フォルダーを開く
+Save report¦Guardar informe¦Salvar relatório¦Enregistrer le rapport¦Bericht speichern¦Сохранить отчёт¦保存报告¦レポートを保存
+Report saved¦Informe guardado¦Relatório salvo¦Rapport enregistré¦Bericht gespeichert¦Отчёт сохранён¦报告已保存¦レポートを保存しました
+Could not save it¦No se pudo guardar¦Não foi possível salvar¦Échec de l'enregistrement¦Konnte nicht speichern¦Не удалось сохранить¦无法保存¦保存できませんでした
+Everything needed to find a problem, in one file. Nothing is sent.¦Todo lo necesario para encontrar un problema, en un archivo. No se envía nada.¦Tudo para encontrar um problema, em um arquivo. Nada é enviado.¦Tout pour trouver un problème, dans un fichier. Rien n'est envoyé.¦Alles, um ein Problem zu finden, in einer Datei. Nichts wird gesendet.¦Всё для поиска проблемы в одном файле. Ничего не отправляется.¦查找问题所需的一切都在一个文件中，不会发送任何内容。¦問題を調べるための情報を1つのファイルに。送信はされません。
 No matching log lines.¦No hay líneas que coincidan.¦Nenhuma linha encontrada.¦Aucune ligne trouvée.¦Keine passenden Zeilen.¦Подходящих строк нет.¦没有匹配的日志。¦該当する行はありません。
 LAUNCHER THEME¦TEMA DEL LAUNCHER¦TEMA DO LAUNCHER¦THÈME DU LANCEUR¦LAUNCHER-DESIGN¦ТЕМА ЛАУНЧЕРА¦启动器主题¦ランチャーのテーマ
 Custom accent¦Color propio¦Cor própria¦Couleur perso¦Eigene Farbe¦Свой цвет¦自定义强调色¦好きな色

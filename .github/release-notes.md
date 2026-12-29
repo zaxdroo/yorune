@@ -1,18 +1,15 @@
-A new launcher, with your modules in it.
+The logs now tell you much more.
 
 ## New
 
-- **Tabs on the left:** the new layout. Prefer the old one? Settings has "Tabs on top".
-- **Modules page:** switch your modules on and off, set their keys and change every setting, right in the launcher. With this version's client it also works while you play: changes show up in the game in under a second.
-- **New launchers at the top left:** when there is one, the button to get it sits above the tabs.
-- **Play** shows which modules are on. Click one to change it.
-- **Everything moves:** pages slide in, buttons and switches react, and the tabs have little drawings that come alive.
-- **More of her:** she paints, plays, reads, fixes things and carries boxes, depending on the page. She runs while your game loads, and falls asleep when you're away. Click her!
+- **Crashes explained:** when Minecraft crashes, the log says why, in which file and where, and whether it was the client.
+- **Every step of loading:** what the launcher did, how long it took, and the client's last words when it doesn't start.
+- **Changes are noted:** modules and settings you change in the launcher or in the game, with the old and the new value.
+- **Kept in a file:** logs are still there after a crash or a restart. The client's logs of the last ten games are kept too.
+- **New Logs page:** launcher and client in one list by time, with colours, search, "Problems only" and "Details".
+- **Save report:** one text file with everything needed to find a problem. It's only saved on your computer, never sent, and your Windows user name is taken out of folder names.
 
-## Good to know
-
-- Your settings file is copied to `default.conf.before_launcher` before the launcher changes it for the first time.
-- Changing modules from the launcher while playing has been tested with scripts, not yet in many real games. If something is off, tell me.
+The client itself is the same as in 26.71.2.
 
 ## Install
 

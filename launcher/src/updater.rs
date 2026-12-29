@@ -1,6 +1,7 @@
 //! Makes a client for the Minecraft that is installed: reads the game file, finds what moved, writes a new .dll.
 //! The game file is only read, and the client it starts from is left alone.
 use crate::lang::Msg;
+use crate::logbook::detail;
 use crate::{data_dir, win};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::Sender;
@@ -60,7 +61,11 @@ fn run(client: &Path, game_version: Option<String>, send: &(dyn Fn(News) + Sync)
     let full = game_version.or_else(win::detect_installed_mc_version).ok_or_else(no_game)?;
     let version = build::shown_version(&full).ok_or_else(no_game)?;
     let shown = format!("{}.{}", version.0, version.1);
-    let image = Image::open(&win::game_program().ok_or_else(no_game)?).map_err(Msg::raw)?;
+    let program = win::game_program().ok_or_else(no_game)?;
+    let began = Instant::now();
+    let image = Image::open(&program).map_err(Msg::raw)?;
+    detail("Port", format!("Read {} in {}. The client comes from {}, the game is {full}", program.display(), win::span(began.elapsed()), clues.game));
+    let began = Instant::now();
     send(News::Progress(0.03));
 
     send(News::Step(Msg::new("Finding what moved")));
@@ -74,6 +79,8 @@ fn run(client: &Path, game_version: Option<String>, send: &(dyn Fn(News) + Sync)
         }
     });
 
+    let missing = found.values.iter().filter(|v| v.is_none()).count();
+    detail("Port", format!("Looked for {} things in {}: {missing} not found", clues.wants.len(), win::span(began.elapsed())));
     send(News::Step(Msg::new("Building your client")));
     let total = clues.wants.len();
     let same = clues.game == full;

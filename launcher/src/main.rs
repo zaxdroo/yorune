@@ -6,6 +6,7 @@ mod data_dir;
 mod lang;
 mod lang_table;
 mod launcher_cfg;
+mod logbook;
 mod modules;
 mod poses;
 mod self_update;
@@ -15,6 +16,16 @@ mod updater;
 mod win;
 
 fn main() -> eframe::Result<()> {
+    let clean = logbook::open();
+    logbook::info("Launcher", format!("Yorune launcher {} started", self_update::version()));
+    if !clean {
+        logbook::warn("Launcher", "The launcher did not close normally the last time: it crashed, was ended, or the computer went off");
+    }
+    std::panic::set_hook(Box::new(|why| {
+        let words = why.payload().downcast_ref::<&str>().map(|s| s.to_string()).or_else(|| why.payload().downcast_ref::<String>().cloned());
+        let place = why.location().map_or_else(|| "an unknown place".to_owned(), |l| format!("{}:{}", l.file(), l.line()));
+        logbook::problem("Launcher", format!("The launcher failed at {place}: {}", words.unwrap_or_default()));
+    }));
     let options = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default()
             .with_title("Yorune")
@@ -25,5 +36,9 @@ fn main() -> eframe::Result<()> {
         centered: true,
         ..Default::default()
     };
-    eframe::run_native("Yorune", options, Box::new(|cc| Ok(Box::new(app::LauncherApp::new(cc)))))
+    let done = eframe::run_native("Yorune", options, Box::new(|cc| Ok(Box::new(app::LauncherApp::new(cc)))));
+    if let Err(e) = &done {
+        logbook::problem("Launcher", format!("The window could not be opened: {e}"));
+    }
+    done
 }

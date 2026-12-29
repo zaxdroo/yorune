@@ -96,7 +96,10 @@ impl LauncherConfig {
         let Ok(raw) = fs::read_to_string(p) else {
             return Self::default();
         };
-        let mut cfg: Self = serde_json::from_str(&raw).unwrap_or_default();
+        let mut cfg: Self = serde_json::from_str(&raw).unwrap_or_else(|e| {
+            crate::logbook::warn("Settings", format!("launcher.json could not be understood, so everything is as new: {e}"));
+            Self::default()
+        });
         if cfg.scan_dirs.is_empty() {
             cfg.scan_dirs = Self::default().scan_dirs;
         }
@@ -109,13 +112,21 @@ impl LauncherConfig {
         cfg
     }
 
+    /// Every setting by name, for the log.
+    pub fn fields(&self) -> std::collections::BTreeMap<String, String> {
+        let all = serde_json::to_value(self).ok().and_then(|v| v.as_object().cloned()).unwrap_or_default();
+        all.into_iter().map(|(k, v)| (k, crate::logbook::tidy(&v.to_string()))).collect()
+    }
+
     pub fn save(&self) {
         let Some(p) = Self::path() else { return };
         if let Some(dir) = p.parent() {
             let _ = fs::create_dir_all(dir);
         }
         if let Ok(s) = serde_json::to_string_pretty(self) {
-            let _ = fs::write(p, s);
+            if let Err(e) = fs::write(&p, s) {
+                crate::logbook::problem("Settings", format!("Could not save {}: {e}", p.display()));
+            }
         }
     }
 }

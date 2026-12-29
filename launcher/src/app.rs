@@ -1,6 +1,7 @@
 use crate::builds::{scan_dll_builds, strip_verbatim, Compat, DllBuild};
 use crate::lang::{self, t, tf, Msg};
 use crate::launcher_cfg::LauncherConfig;
+use crate::logbook;
 use crate::self_update;
 use crate::theme::{
     self, accent_button, big_button, black, body, bold, button, card, heading, label, link, mono, pill, section_label, segmented,
@@ -22,7 +23,9 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 mod modules_page;
+mod logs_page;
 mod sidebar;
+use logs_page::LogsPage;
 use modules_page::ModulesPage;
 use sidebar::{Posing, SIDE_W};
 
@@ -38,14 +41,7 @@ enum Tab {
     Credits,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum LogView {
-    Game,
-    Launcher,
-}
-
 enum WorkerMsg {
-    Log(String),
     Status(Msg),
     McVersion(Option<String>),
     JobDone { ok: bool, msg: Msg, loaded: bool },
@@ -80,6 +76,18 @@ fn client_start_state(since: std::time::SystemTime) -> Start {
         return Start::Running;
     }
     Start::Waiting
+}
+
+/// The last lines of the client's log, for when it did not start.
+fn client_last_words(since: std::time::SystemTime) -> String {
+    let log = crate::data_dir::path().map(|d| d.join("logs.txt")).unwrap_or_default();
+    if !fs::metadata(&log).and_then(|m| m.modified()).is_ok_and(|t| t >= since) {
+        return "It wrote nothing to its log.".to_owned();
+    }
+    let raw = fs::read(&log).unwrap_or_default();
+    let text = String::from_utf8_lossy(&raw).into_owned();
+    let lines: Vec<&str> = text.lines().collect();
+    format!("The last it wrote:\n{}", lines[lines.len().saturating_sub(5)..].join("\n"))
 }
 
 struct Spark {
@@ -363,13 +371,29 @@ struct Game {
     loaded: bool,
 }
 
+/// A running game, looked after to tell how it went.
+struct Watched {
+    game: Option<win::Watch>,
+    loaded: bool,
+    since: Instant,
+    /// how long it had been open when it was first seen
+    age: Duration,
+    told: Instant,
+    peak: u64,
+}
+
 pub struct LauncherApp {
     art: Art,
     mascot: MascotAnim,
     tab: Tab,
-    log_view: LogView,
-    log_filter: String,
-    log_errors_only: bool,
+    logs: LogsPage,
+    /// graphics card and screen, for the log
+    about_screen: String,
+    /// how the running games are doing, by process
+    watched: HashMap<u32, Watched>,
+    cfg_settled: logbook::Settled,
+    menu_settled: logbook::Settled,
+    opened: Instant,
     cfg: LauncherConfig,
     visual_key: Option<(usize, Option<[u8; 3]>, u8, u8)>,
     ui_cfg: UiConfig,
@@ -389,10 +413,6 @@ pub struct LauncherApp {
     /// Copies the user unticked; the rest get the client on "Load".
     skipped: HashSet<u32>,
     last_poll: Instant,
-
-    game_log_lines: Vec<String>,
-    launcher_logs: Vec<String>,
-    auto_refresh_logs: bool,
 
     busy: bool,
     status_line: Msg,
@@ -435,6 +455,12 @@ impl LauncherApp {
             }
         }
 
+        let about_screen = {
+            use eframe::glow::HasContext;
+            let gl = |what| cc.gl.as_ref().map(|gl| unsafe { gl.get_parameter_string(what) }).unwrap_or_default();
+            format!("Graphics: {}, OpenGL {}", gl(eframe::glow::RENDERER), gl(eframe::glow::VERSION))
+        };
+
         let (tx, rx) = mpsc::channel();
         let tx_ver = tx.clone();
         thread::spawn(move || {
@@ -459,9 +485,12 @@ impl LauncherApp {
             art: Art::load(&cc.egui_ctx, pal.accent_rgb),
             mascot: MascotAnim::new(),
             tab: Tab::Launch,
-            log_view: LogView::Game,
-            log_filter: String::new(),
-            log_errors_only: false,
+            logs: LogsPage::new(),
+            about_screen,
+            watched: HashMap::new(),
+            cfg_settled: Default::default(),
+            menu_settled: Default::default(),
+            opened: Instant::now(),
             cfg: app_cfg,
             visual_key,
             ui_cfg,
@@ -478,9 +507,6 @@ impl LauncherApp {
             games: Vec::new(),
             skipped: HashSet::new(),
             last_poll: Instant::now() - Duration::from_secs(5),
-            game_log_lines: Vec::new(),
-            launcher_logs: Vec::new(),
-            auto_refresh_logs: true,
             busy: false,
             status_line: Msg::new("Ready"),
             status_err: false,
@@ -496,8 +522,9 @@ impl LauncherApp {
             tab_since: Instant::now(),
             last_touch: Instant::now(),
         };
-        app.log_event("Launcher initialized");
-        app.reload_game_log();
+        app.log_start();
+        app.cfg_settled.see(app.cfg.fields());
+        app.menu_settled.see(app.ui_cfg.fields());
         app
     }
 
@@ -515,28 +542,53 @@ impl LauncherApp {
         self.builds.iter().find(|b| b.path.to_string_lossy().eq_ignore_ascii_case(sel))
     }
 
-    fn log_event(&mut self, msg: impl Into<String>) {
-        let line = format!("[{}] {}", win::now_hms(), msg.into());
-        self.launcher_logs.push(line);
-        if self.launcher_logs.len() > 250 {
-            self.launcher_logs.remove(0);
+    /// What this launcher is, where it runs and what it found, for whoever reads the log.
+    fn log_start(&mut self) {
+        if let Ok(exe) = std::env::current_exe() {
+            logbook::detail("Launcher", format!("Program: {}", exe.display()));
+        }
+        if let Some(d) = Self::data_dir() {
+            logbook::detail("Launcher", format!("Data folder: {}", d.display()));
+        }
+        for fact in win::about_computer().into_iter().chain([self.about_screen.clone()]) {
+            logbook::detail("Computer", fact);
+        }
+        let c = &self.cfg;
+        let on = |b: bool| if b { "on" } else { "off" };
+        logbook::detail(
+            "Settings",
+            format!(
+                "Language {}, theme {}, wait {} ms before loading, load by itself {}, close after loading {}, set file access {}, look for new launchers {}",
+                lang::NAMES[c.language as usize], LAUNCHER_THEMES[c.launcher_theme.min(LAUNCHER_THEMES.len() - 1)].name, c.load_delay_ms,
+                on(c.auto_load_on_launch), on(c.close_on_load), on(c.grant_uwp_acl), on(c.check_updates),
+            ),
+        );
+        self.log_builds();
+    }
+
+    fn about_build(&self, b: &DllBuild) -> String {
+        let chosen = if self.cfg.selected_dll.as_deref().is_some_and(|s| s.eq_ignore_ascii_case(&b.path.to_string_lossy())) { " (chosen)" } else { "" };
+        let mut is = vec![b.target_ver.as_ref().map_or("version unknown".to_owned(), |v| format!("for {v}")), b.size_label()];
+        for (yes, what) in [(!b.pe_valid, "NOT A WORKING .DLL"), (b.has_cgui, "Yorune menu"), (b.has_clues, "can be moved to other versions"), (b.made_here, "made by the launcher")] {
+            if yes {
+                is.push(what.to_owned());
+            }
+        }
+        format!("{}{chosen}: {}", b.path.display(), is.join(", "))
+    }
+
+    fn log_builds(&self) {
+        logbook::info("Builds", format!("Found {} client files in {} folders", self.builds.len(), self.cfg.scan_dirs.len()));
+        for b in &self.builds {
+            logbook::detail("Builds", self.about_build(b));
+        }
+        if let Some(b) = self.selected_build().filter(|b| !b.pe_valid) {
+            logbook::problem("Builds", format!("The chosen client {} is damaged or not a .dll", b.name));
         }
     }
 
     fn data_dir() -> Option<PathBuf> {
         crate::data_dir::path()
-    }
-
-    fn reload_game_log(&mut self) {
-        let Some(dir) = Self::data_dir() else { return };
-        let path = dir.join("logs.txt");
-        if let Ok(raw) = fs::read_to_string(path) {
-            let mut lines: Vec<String> = raw.lines().map(|s| s.to_owned()).collect();
-            if lines.len() > 400 {
-                lines.drain(0..lines.len() - 400);
-            }
-            self.game_log_lines = lines;
-        }
     }
 
     fn refresh_builds(&mut self) {
@@ -550,7 +602,7 @@ impl LauncherApp {
             self.cfg.selected_dll = self.builds.first().map(|b| b.path.to_string_lossy().into_owned());
             self.cfg.save();
         }
-        self.log_event(format!("Scanned {} DLL build(s)", self.builds.len()));
+        self.log_builds();
     }
 
     fn start_load_job(&mut self, launch_if_closed: bool) {
@@ -558,6 +610,7 @@ impl LauncherApp {
             return;
         }
         let Some(build) = self.selected_build().cloned() else {
+            logbook::warn("Load", "No client is chosen, so nothing was loaded");
             self.status_line = Msg::new("No DLL selected");
             self.status_err = true;
             self.status_ok = false;
@@ -587,9 +640,13 @@ impl LauncherApp {
         }
 
         thread::spawn(move || {
-            let send_log = |s: String| {
-                let _ = tx.send(WorkerMsg::Log(s));
-            };
+            let send_log = |s: String| logbook::info("Load", s);
+            let all = Instant::now();
+            logbook::keep_client_log();
+            match fs::read(&dll_path) {
+                Ok(raw) => logbook::detail("Load", format!("{}: {}, checksum {}", dll_path.display(), win::size(raw.len() as u64), &self_update::sha256(&raw)[..16])),
+                Err(e) => logbook::problem("Load", format!("{} can't be read: {e}", dll_path.display())),
+            }
             let send_status = |s: Msg| {
                 let _ = tx.send(WorkerMsg::Status(s));
             };
@@ -600,8 +657,8 @@ impl LauncherApp {
             if do_acl {
                 send_status(Msg::new("Checking UWP read access..."));
                 match win::grant_uwp_acl(&dll_path) {
-                    Ok(()) => send_log(format!("ACL verified for {dll_name}")),
-                    Err(e) => send_log(format!("ACL warning: {e}")),
+                    Ok(()) => logbook::detail("Load", format!("Minecraft may read {dll_name}")),
+                    Err(e) => logbook::warn("Load", format!("Could not let Minecraft read {dll_name}: {e}")),
                 }
             }
 
@@ -615,7 +672,7 @@ impl LauncherApp {
                     return done(false, Msg::new("Minecraft is not running"), false);
                 }
                 send_status(Msg::new("Launching Minecraft..."));
-                send_log("Opening minecraft://".to_owned());
+                send_log("Minecraft is closed, opening it".to_owned());
                 if let Err(e) = win::launch_minecraft() {
                     return done(false, Msg::raw(e), false);
                 }
@@ -627,7 +684,7 @@ impl LauncherApp {
                     }
                     if let Some(found) = win::find_minecraft_pid() {
                         pid = Some(found);
-                        send_log(format!("Detected Minecraft.Windows.exe (PID {found})"));
+                        send_log(format!("Minecraft started after {} (PID {found})", win::span(start.elapsed())));
                         break;
                     }
                     send_status(Msg::new("Waiting for Minecraft process..."));
@@ -656,9 +713,11 @@ impl LauncherApp {
             };
 
             if just_launched {
+                let opened = Instant::now();
                 let alive = wait(Duration::from_secs(90), "Waiting for Minecraft to open...", &|| {
                     win::find_minecraft_pid().is_some() && !win::has_visible_window(target_pid)
                 });
+                logbook::detail("Load", format!("Its window {} after {}, now waiting {delay_ms} ms", if win::has_visible_window(target_pid) { "came" } else { "did not come" }, win::span(opened.elapsed())));
                 if !alive || !wait(Duration::from_millis(delay_ms as u64), "Letting the game settle...", &|| true) {
                     return done(false, Msg::new("Cancelled"), false);
                 }
@@ -687,6 +746,11 @@ impl LauncherApp {
                 });
                 if !go {
                     return done(false, Msg::new("Cancelled"), win::is_module_loaded(target_pid, &dll_path));
+                }
+                if state.get() == Start::Running {
+                    logbook::good("Load", format!("The client started in {} (try {attempt})", win::span(began.elapsed())));
+                } else {
+                    logbook::warn("Load", format!("The client did not start within {}. {}", win::span(began.elapsed()), client_last_words(before)));
                 }
                 match state.get() {
                     Start::Running => return done(true, Msg::with("{} is running", &[&dll_name]), true),
@@ -721,6 +785,8 @@ impl LauncherApp {
                 }
                 result
             };
+            let words = format!("{} ({} in all)", msg.english(), win::span(all.elapsed()));
+            logbook::write(if ok { logbook::Level::Good } else if msg.is("Cancelled") { logbook::Level::Info } else { logbook::Level::Problem }, "Load", words);
             let _ = tx.send(WorkerMsg::JobDone { ok, msg, loaded });
         });
     }
@@ -728,17 +794,26 @@ impl LauncherApp {
     fn drain_worker(&mut self, ctx: &egui::Context) {
         while let Ok(msg) = self.rx.try_recv() {
             match msg {
-                WorkerMsg::Log(s) => self.log_event(s),
                 WorkerMsg::Status(s) => {
+                    if s != self.status_line {
+                        logbook::detail("Load", s.english());
+                    }
                     self.status_line = s;
                     self.status_err = false;
                     self.status_ok = false;
                 }
                 WorkerMsg::McVersion(ver) => {
-                    if let Some(ref v) = ver {
-                        self.log_event(format!("Detected Minecraft UWP {v}"));
-                    } else {
-                        self.log_event("Could not detect Microsoft.MinecraftUWP version");
+                    match &ver {
+                        Some(v) => {
+                            logbook::info("Game", format!("Minecraft {} is installed ({v})", short_version(v)));
+                            match self.selected_build().map(|b| (b.compat_against(Some(v)), b.name.clone())) {
+                                Some((Compat::Match, name)) => logbook::good("Game", format!("{name} is made for this version")),
+                                Some((Compat::Mismatch(other), name)) => logbook::warn("Game", format!("{name} is made for {other}, not for {}", short_version(v))),
+                                Some((_, name)) => logbook::warn("Game", format!("It is not known which version {name} is made for")),
+                                None => {}
+                            }
+                        }
+                        None => logbook::warn("Game", "Could not find out which Minecraft is installed"),
                     }
                     self.mc_version = ver;
                     self.mc_checked = true;
@@ -754,7 +829,6 @@ impl LauncherApp {
                     } else if !ok && !msg.is("Cancelled") {
                         self.mascot.trigger_shake();
                     }
-                    self.log_event(msg.english());
                     if ok && loaded && self.cfg.close_on_load {
                         ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                     }
@@ -797,6 +871,72 @@ impl LauncherApp {
         }
     }
 
+    /// Writes down settings that were changed, once they are left alone.
+    fn log_settings(&mut self, at_once: bool) {
+        self.cfg_settled.see(self.cfg.fields());
+        self.menu_settled.see(self.ui_cfg.fields());
+        for (area, changes) in [("Settings", self.cfg_settled.changes(at_once)), ("Menu", self.menu_settled.changes(at_once))] {
+            if !changes.is_empty() {
+                logbook::info(area, changes.join("\n"));
+            }
+        }
+    }
+
+    /// Tells when a game opens, gets the client, and closes, and how it closed.
+    fn watch_games(&mut self, client: Option<&std::path::Path>) {
+        const TELL_EVERY: Duration = Duration::from_secs(10 * 60);
+        let now = Instant::now();
+        for g in &self.games {
+            let game = if self.watched.contains_key(&g.pid) { None } else { win::Watch::open(g.pid) };
+            if game.is_none() && !self.watched.contains_key(&g.pid) && g.age < Duration::from_secs(5) {
+                // While a game crashes, Windows makes a copy of it for a moment that nobody may look at.
+                continue;
+            }
+            let w = self.watched.entry(g.pid).or_insert_with(|| {
+                logbook::info("Game", format!("Minecraft is open (PID {}, started {} ago)", g.pid, win::span(g.age)));
+                match game.as_ref().and_then(|w| w.program()) {
+                    Some(p) => logbook::detail("Game", format!("Its program: {}", p.display())),
+                    None => logbook::detail("Game", "Windows does not let the launcher look at it, so its end can't be explained"),
+                }
+                Watched { game, loaded: false, since: now, age: g.age, told: now, peak: 0 }
+            });
+            if g.loaded != w.loaded {
+                w.loaded = g.loaded;
+                if g.loaded {
+                    let place = client.and_then(|c| win::find_module(g.pid, c)).map_or(String::new(), |(base, _)| format!(", at {base:#x}"));
+                    logbook::good("Game", format!("The client is in the game (PID {}{place})", g.pid));
+                } else {
+                    logbook::info("Game", format!("The client left the game (PID {})", g.pid));
+                }
+            }
+            if let Some((used, peak)) = w.game.as_ref().and_then(|w| w.memory()) {
+                w.peak = peak;
+                if w.told.elapsed() >= TELL_EVERY {
+                    w.told = now;
+                    logbook::detail("Game", format!("PID {}: open for {}, uses {} of memory (most: {})", g.pid, win::span(g.age), win::size(used), win::size(peak)));
+                }
+            }
+        }
+        let games = &self.games;
+        self.watched.retain(|pid, w| {
+            let gone = !games.iter().any(|g| g.pid == *pid);
+            if gone {
+                let code = w.game.as_ref().and_then(|w| w.exit_code());
+                let open = win::span(w.age + w.since.elapsed());
+                let with = if w.loaded { "with" } else { "without" };
+                let words = format!("Minecraft closed (PID {pid}): open for {open}, {with} the client, most memory {}", win::size(w.peak));
+                match code {
+                    // Windows ends store games with 1, also when all is well
+                    Some(c) if c > 1 => logbook::problem("Game", format!("{words}. Code {c:#010X}: {}", win::meaning(c))),
+                    Some(c) => logbook::info("Game", format!("{words}. Code {c}")),
+                    None => logbook::info("Game", words),
+                }
+                explain_end(*pid, client.map(|c| c.to_path_buf()));
+            }
+            !gone
+        });
+    }
+
     fn poll_runtime(&mut self) {
         if self.last_poll.elapsed() < Duration::from_millis(900) {
             return;
@@ -809,6 +949,8 @@ impl LauncherApp {
             .into_iter()
             .map(|(pid, age)| Game { pid, age, loaded: path.as_deref().is_some_and(|p| win::is_module_loaded(pid, p)) })
             .collect();
+        self.watch_games(path.as_deref());
+        self.log_settings(false);
         let alive: HashSet<u32> = self.games.iter().map(|g| g.pid).collect();
         self.skipped.retain(|p| alive.contains(p));
         self.mc_pid = self.games.first().map(|g| g.pid);
@@ -816,9 +958,6 @@ impl LauncherApp {
             self.mascot.trigger_happy(0.75, 3, false, self.cfg.mascot_sparkles);
         }
         self.dll_loaded = !self.games.is_empty() && self.games.iter().all(|g| g.loaded);
-        if self.auto_refresh_logs {
-            self.reload_game_log();
-        }
         if !self.did_auto_load && self.cfg.auto_load_on_launch && !self.busy && !self.dll_loaded {
             if let Some(ver_ok) = self.selected_build().map(|b| b.compat_against(self.mc_version.as_deref())) {
                 if self.mc_version.is_some() && ver_ok == Compat::Match {
@@ -828,6 +967,29 @@ impl LauncherApp {
             }
         }
     }
+}
+
+/// Windows writes down a crash a moment after it: look for that, and say where it was.
+fn explain_end(pid: u32, client: Option<PathBuf>) {
+    thread::spawn(move || {
+        for wait in [2, 4, 8] {
+            thread::sleep(Duration::from_secs(wait));
+            let Some(crash) = win::crash_record(pid) else { continue };
+            match crash {
+                win::Crash::Hung => logbook::problem("Game", format!("Windows says: Minecraft (PID {pid}) stopped answering and was closed")),
+                win::Crash::Stopped { module, version, code, offset } => {
+                    let ours = client.filter(|c| c.file_name().is_some_and(|n| n.to_string_lossy().eq_ignore_ascii_case(&module)));
+                    let place = match &ours {
+                        Some(c) => format!("in the client, {module}+{offset:#x} (part {})", crate::builds::part_at(c, offset).unwrap_or_else(|| "unknown".into())),
+                        None => format!("in {module} {version} +{offset:#x}"),
+                    };
+                    logbook::problem("Game", format!("Windows says: Minecraft (PID {pid}) crashed {place}\nCode {code:#010X}: {}", win::meaning(code)));
+                }
+            }
+            return;
+        }
+        logbook::detail("Game", format!("Windows wrote down no crash for PID {pid}"));
+    });
 }
 
 /// One button per language, each written in itself. Returns a newly picked one.
@@ -868,6 +1030,8 @@ impl eframe::App for LauncherApp {
         if let Some(m) = self.modules_page.modules.as_mut().filter(|m| m.waiting()) {
             m.write();
         }
+        self.log_settings(true);
+        logbook::info("Launcher", format!("{} after {}", logbook::CLOSED, win::span(self.opened.elapsed())));
     }
 
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
@@ -1087,8 +1251,9 @@ impl LauncherApp {
                     self.newer.failed = result.is_err();
                     match result {
                         Ok(latest) => {
+                            logbook::detail("Update", format!("GitHub's newest launcher is {}, this is {}", latest.version, self_update::version()));
                             if let Some(r) = latest.newer.as_ref().filter(|r| self.newer.release.as_ref() != Some(r)) {
-                                self.log_event(format!("Launcher {} is available (this is {})", r.version, self_update::version()));
+                                logbook::good("Update", format!("Launcher {} is available (this is {})", r.version, self_update::version()));
                                 self.mascot.trigger_happy(1.2, 4, false, self.cfg.mascot_sparkles);
                             }
                             if latest.newer.as_ref().map(|r| &r.version) != self.newer.release.as_ref().map(|r| &r.version) {
@@ -1100,15 +1265,16 @@ impl LauncherApp {
                         }
                         Err(e) => {
                             self.newer.note = Some(Msg::new("Couldn't reach GitHub"));
-                            self.log_event(format!("Looking for a newer launcher: {e}"));
+                            logbook::warn("Update", format!("Could not look for a newer launcher: {e}"));
                         }
                     }
                 }
                 self_update::News::Progress(p) => self.newer.progress = Some(p),
                 self_update::News::Installed(client) => {
-                    self.log_event("New launcher in place, restarting");
+                    logbook::good("Update", "The new launcher is in place");
                     self.cfg.selected_dll = Some(client.to_string_lossy().into_owned());
                     self.cfg.save();
+                    logbook::info("Update", logbook::RESTARTS);
                     match win::restart() {
                         Ok(()) => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
                         Err(e) => self.newer_failed(Msg::raw(e)),
@@ -1131,7 +1297,7 @@ impl LauncherApp {
     }
 
     fn newer_failed(&mut self, why: Msg) {
-        self.log_event(format!("Launcher update: {}", why.english()));
+        logbook::problem("Update", format!("The launcher was not updated: {}", why.english()));
         self.newer.progress = None;
         self.newer.note = Some(why);
         self.newer.failed = true;
@@ -1139,7 +1305,7 @@ impl LauncherApp {
     }
 
     fn get_newer(&mut self, ctx: &egui::Context, release: self_update::Release) {
-        self.log_event(format!("Getting launcher {}", release.version));
+        logbook::info("Update", format!("Getting launcher {}", release.version));
         self.newer.progress = Some(0.0);
         self.newer.failed = false;
         self.newer.note = None;
@@ -1483,7 +1649,7 @@ impl LauncherApp {
         game.language = language;
         match game.save() {
             Ok(_) => self.ui_cfg_exists = true,
-            Err(e) => self.log_event(e),
+            Err(e) => logbook::problem("Settings", format!("Could not change the menu's language: {e}")),
         }
         self.ui_cfg.language = language;
         self.ui_cfg_saved.language = language;
@@ -1673,24 +1839,24 @@ impl LauncherApp {
         ui.horizontal(|ui| {
             if self.mc_pid.is_some() && !self.busy && link(ui, pal, "Open another Minecraft").clicked() {
                 match win::launch_extra_minecraft() {
-                    Ok(()) => self.log_event("Started another Minecraft"),
+                    Ok(()) => logbook::info("Game", "Started another Minecraft"),
                     Err(e) => {
                         self.status_line = Msg::raw(e.clone());
                         self.status_err = true;
                         self.status_ok = false;
-                        self.log_event(e);
+                        logbook::problem("Game", e);
                     }
                 }
             }
             if self.mc_pid.is_none() && !self.busy {
                 if link(ui, pal, "Open Minecraft without Yorune").clicked() {
                     match win::launch_minecraft() {
-                        Ok(()) => self.log_event("Opened minecraft://"),
+                        Ok(()) => logbook::info("Game", "Opened Minecraft without the client"),
                         Err(e) => {
                             self.status_line = Msg::raw(e.clone());
                             self.status_err = true;
                             self.status_ok = false;
-                            self.log_event(e);
+                            logbook::problem("Game", e);
                         }
                     }
                 }
@@ -1727,7 +1893,7 @@ impl LauncherApp {
         let (tx, rx) = mpsc::channel();
         let now = Instant::now();
         let version = self.mc_version.as_deref().map(short_version).unwrap_or_default();
-        self.log_event(format!("Updating for Minecraft {version} from {}", from.display()));
+        logbook::info("Port", format!("Making a client for Minecraft {version} from {}", from.display()));
         self.update = Some(Update {
             rx,
             version,
@@ -1748,25 +1914,37 @@ impl LauncherApp {
         if let Some(u) = &mut self.update {
             while let Ok(news) = u.rx.try_recv() {
                 match news {
-                    updater::News::Step(s) => u.step = s,
+                    updater::News::Step(s) => {
+                        logbook::detail("Port", format!("{} (after {})", s.english(), win::span(u.began.elapsed())));
+                        u.step = s;
+                    }
                     updater::News::Progress(p) => u.progress = u.progress.max(p),
                     updater::News::Done(o) => {
+                        use logbook::Level::{Good, Problem, Warning};
+                        let off = if o.off.is_empty() { "none".to_owned() } else { o.off.join(", ") };
+                        let took = win::span(u.began.elapsed());
                         finished = Some(match (&o.file, o.blocked.is_empty()) {
-                            (_, false) => format!("Could not update for {}: {} needed things not found", o.version, o.blocked.len()),
-                            (None, _) => format!("The client already fits Minecraft {}", o.version),
-                            (Some(f), _) => format!("Made {} ({} of {} found, {} moved, off: {})", f.display(), o.found, o.total, o.moved, o.off.join(", ")),
+                            (_, false) => (Problem, format!("No client for {}: {} needed things were not found: {}", o.version, o.blocked.len(), o.blocked.join(", "))),
+                            (None, _) => (Good, format!("The client already fits Minecraft {} (checked in {took})", o.version)),
+                            (Some(f), _) => (
+                                if o.off.is_empty() { Good } else { Warning },
+                                format!("Made {} in {took}: {} of {} found, {} moved, modules switched off: {off}, chat commands switched off: {}", f.display(), o.found, o.total, o.moved, o.commands),
+                            ),
                         });
+                        if !o.report.is_empty() {
+                            logbook::detail("Port", o.report.replace("\r\n", "\n"));
+                        }
                         u.outcome = Some(Ok(*o));
                     }
                     updater::News::Failed(why) => {
-                        finished = Some(format!("Update failed: {}", why.english()));
+                        finished = Some((logbook::Level::Problem, format!("It did not work: {}", why.english())));
                         u.outcome = Some(Err(why));
                     }
                 }
             }
         }
-        if let Some(line) = finished {
-            self.log_event(line);
+        if let Some((level, line)) = finished {
+            logbook::write(level, "Port", line);
             if let Some(dir) = updater::folder().filter(|d| d.is_dir()) {
                 let dir = dir.to_string_lossy().into_owned();
                 if !self.cfg.scan_dirs.iter().any(|d| d.eq_ignore_ascii_case(&dir)) {
@@ -2060,7 +2238,7 @@ impl LauncherApp {
         if let Some(sel) = pick {
             self.cfg.selected_dll = Some(sel.clone());
             self.cfg.save();
-            self.log_event(format!("Selected build: {sel}"));
+            logbook::info("Builds", format!("Chose {sel}"));
             self.last_poll = Instant::now() - Duration::from_secs(5);
             self.poll_runtime();
         }
@@ -2088,11 +2266,11 @@ impl LauncherApp {
                             self.ui_cfg_dirty = false;
                             self.ui_cfg_exists = true;
                             self.ui_cfg_note = Msg::with("Saved at {}", &[&win::now_hms()]);
-                            self.log_event(format!("Saved UI config to {}", p.display()));
+                            logbook::info("Menu", format!("Saved the menu style to {}", p.display()));
                         }
                         Err(e) => {
                             self.ui_cfg_note = Msg::raw(e.clone());
-                            self.log_event(e);
+                            logbook::problem("Menu", format!("Could not save the menu style: {e}"));
                         }
                     }
                 }
@@ -2368,6 +2546,9 @@ impl LauncherApp {
                     }
                     Err(e) => {
                         self.ui_cfg_dirty = true;
+                        if !self.ui_cfg_note.is(&e) {
+                            logbook::problem("Menu", format!("Could not save the menu style: {e}"));
+                        }
                         self.ui_cfg_note = Msg::raw(e);
                     }
                 }
@@ -2595,119 +2776,6 @@ impl LauncherApp {
             _ => return,
         };
         p.rect_stroke(win, cr(5.0), Stroke::new(2.0_f32, edge), StrokeKind::Inside);
-    }
-
-    fn render_logs_tab(&mut self, ui: &mut egui::Ui, pal: &Palette) {
-        let mut do_reload = false;
-        let mut do_clear = false;
-        let mut copy_text: Option<String> = None;
-
-        let q = self.log_filter.trim().to_ascii_lowercase();
-        let errors_only = self.log_errors_only;
-        let lines = match self.log_view {
-            LogView::Game => &self.game_log_lines,
-            LogView::Launcher => &self.launcher_logs,
-        };
-        let filtered_count = lines
-            .iter()
-            .filter(|line| {
-                let low = line.to_ascii_lowercase();
-                let is_bad = ["failed", "error", "warning", "invalid", "timed out"].iter().any(|w| low.contains(w));
-                (!errors_only || is_bad) && (q.is_empty() || low.contains(&q))
-            })
-            .count();
-
-        ui.horizontal(|ui| {
-            heading(ui, pal, "Logs");
-            ui.add_space(10.0);
-            let mut i = (self.log_view == LogView::Launcher) as usize;
-            if segmented(ui, pal, 180.0, &["Game", "Launcher"], &mut i) {
-                self.log_view = if i == 0 { LogView::Game } else { LogView::Launcher };
-                do_reload = true;
-            }
-            pill(ui, pal, &tf("{} lines", &[&filtered_count]), pal.paper_light, pal.ink);
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if self.log_view == LogView::Game {
-                    if button(ui, pal, "Open file", true).clicked() {
-                        if let Some(d) = Self::data_dir() {
-                            win::open_path(&d.join("logs.txt"));
-                        }
-                    }
-                } else if button(ui, pal, "Clear", !self.launcher_logs.is_empty()).clicked() {
-                    do_clear = true;
-                }
-                if button(ui, pal, "Copy", true).clicked() {
-                    let src = match self.log_view {
-                        LogView::Game => &self.game_log_lines,
-                        LogView::Launcher => &self.launcher_logs,
-                    };
-                    let out: Vec<&str> = src
-                        .iter()
-                        .filter(|line| {
-                            let low = line.to_ascii_lowercase();
-                            let is_bad = ["failed", "error", "warning", "invalid", "timed out"].iter().any(|w| low.contains(w));
-                            (!errors_only || is_bad) && (q.is_empty() || low.contains(&q))
-                        })
-                        .map(|s| s.as_str())
-                        .collect();
-                    copy_text = Some(out.join("\n"));
-                }
-                ui.add_space(4.0);
-                toggle(ui, pal, &mut self.auto_refresh_logs);
-                label(ui, pal, "Live");
-            });
-        });
-        if let Some(text) = copy_text {
-            ui.ctx().copy_text(text);
-        }
-        if do_clear {
-            self.launcher_logs.clear();
-        }
-        if do_reload {
-            self.reload_game_log();
-        }
-        ui.add_space(6.0);
-
-        ui.horizontal(|ui| {
-            label(ui, pal, "Filter");
-            ui.add(
-                egui::TextEdit::singleline(&mut self.log_filter)
-                    .hint_text(t("Type to filter log lines..."))
-                    .desired_width(240.0),
-            );
-            if !self.log_filter.is_empty() && link(ui, pal, "Clear").clicked() {
-                self.log_filter.clear();
-            }
-            ui.add_space(14.0);
-            toggle(ui, pal, &mut self.log_errors_only);
-            label(ui, pal, "Errors only");
-        });
-        ui.add_space(6.0);
-
-        let q = self.log_filter.trim().to_ascii_lowercase();
-        let errors_only = self.log_errors_only;
-        let lines = match self.log_view {
-            LogView::Game => &self.game_log_lines,
-            LogView::Launcher => &self.launcher_logs,
-        };
-        let r = ui.available_rect_before_wrap();
-        card(ui.painter(), pal, r, pal.log_bg);
-        let mut l = ui.new_child(UiBuilder::new().max_rect(r.shrink2(Vec2::new(16.0, 12.0))));
-        ScrollArea::vertical().id_salt("log").auto_shrink([false, false]).stick_to_bottom(true).show(&mut l, |ui| {
-            ui.spacing_mut().item_spacing.y = 4.0;
-            let mut shown = 0usize;
-            for line in lines {
-                let low = line.to_ascii_lowercase();
-                let bad = ["failed", "error", "warning", "invalid", "timed out"].iter().any(|w| low.contains(w));
-                if (!errors_only || bad) && (q.is_empty() || low.contains(&q)) {
-                    shown += 1;
-                    ui.label(RichText::new(line).font(mono(13.0)).color(if bad { pal.accent } else { pal.log_fg }));
-                }
-            }
-            if shown == 0 {
-                ui.label(RichText::new(t("No matching log lines.")).font(mono(13.0)).color(pal.log_fg));
-            }
-        });
     }
 
     fn render_settings_tab(&mut self, ui: &mut egui::Ui, pal: &Palette) {
@@ -3040,7 +3108,24 @@ impl LauncherApp {
 
     fn take_shots(&mut self, ctx: &egui::Context) {
         const EACH: u64 = 45;
-        let frame = ctx.cumulative_pass_nr();
+        let mut frame = ctx.cumulative_pass_nr();
+        if std::env::var_os("YORUNE_SHOTS_LOGS").is_some() {
+            // A while for things to happen that end up in the log, then pictures.
+            static FROM: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+            self.cfg.welcomed = true;
+            if self.opened.elapsed().as_secs() < 26 {
+                if !self.did_auto_load && self.games.first().is_some_and(|g| g.age.as_secs() >= 2) {
+                    self.did_auto_load = true;
+                    self.cfg.load_delay_ms += 250; // a changed setting
+                    self.start_load_job(false);
+                }
+                self.tab = Tab::Logs;
+                FROM.store(frame + 1, Ordering::Relaxed);
+                ctx.request_repaint_after(Duration::from_millis(30));
+                return;
+            }
+            frame -= FROM.load(Ordering::Relaxed);
+        }
         let step = (frame / EACH) as usize;
         let small = step >= 8;
         if std::env::var_os("YORUNE_SHOTS_PAGES").is_some() {
@@ -3073,6 +3158,24 @@ impl LauncherApp {
                 10 | 13 => self.modules_page.show_for_pictures(0, "SwordBot", ""),
                 _ => {}
             }
+        } else if std::env::var_os("YORUNE_SHOTS_LOGS").is_some() {
+            if step >= 9 {
+                eframe::App::on_exit(self, None);
+                std::process::exit(0);
+            }
+            let (view, filter, problems) = [(0, "", false), (1, "", false), (2, "", false), (0, "", true), (0, "swordbot", false), (0, "nothing like it", false), (0, "", false), (0, "", false), (2, "", false)][step];
+            self.logs.view = view;
+            self.logs.filter = filter.to_owned();
+            self.logs.problems_only = problems;
+            self.cfg.launcher_theme = if step == 6 { 6 } else { 0 };
+            self.cfg.language = if step == 7 { 5 } else { 0 };
+            lang::set(self.cfg.language);
+            if frame % EACH == 0 && step == 2 {
+                match self.save_report() {
+                    Ok(p) => self.logs.saved = Some((Instant::now(), Ok(p))),
+                    Err(e) => logbook::problem("Launcher", e),
+                }
+            }
         } else if std::env::var_os("YORUNE_SHOTS_UPDATE").is_some() {
             if step >= 10 {
                 std::process::exit(0);
@@ -3092,9 +3195,6 @@ impl LauncherApp {
                 self.newer.progress = Some(0.0);
                 let wake = ctx.clone();
                 self_update::install(r, self.newer.tx.clone(), move || wake.request_repaint());
-            }
-            if let Some(line) = self.launcher_logs.last() {
-                let _ = fs::write("install.log", self.launcher_logs.join("\n") + if line.is_empty() { "" } else { "\n" });
             }
         } else if std::env::var_os("YORUNE_SHOTS_RUN").is_some() {
             // The real thing, on the game file named in YORUNE_GAME: a picture every so often until it is done.

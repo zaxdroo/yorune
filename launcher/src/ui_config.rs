@@ -168,6 +168,17 @@ impl UiConfig {
         self.clamp_base();
     }
 
+    /// Every setting by name, for the log.
+    pub fn fields(&self) -> std::collections::BTreeMap<String, String> {
+        macro_rules! all {
+            ($($f:ident)*) => { [$((stringify!($f).to_owned(), format!("{:?}", self.$f))),*].into() };
+        }
+        all!(ui_style panel_look font_choice sidebar_side columns density settings_view
+            corner_style toggle_style border_style accent_mode preset_id show_tooltips show_keybinds
+            show_tab_counts show_search_bar search_all_tabs animations accent_rgb base_rgb hide_mascot
+            plain_title language panel_opacity backdrop_dim sidebar_width text_scale)
+    }
+
     pub fn reset_window(&mut self) {
         self.win_x = -1.0;
         self.win_y = -1.0;
