@@ -53,7 +53,7 @@ bash build.sh
 
 ## How the updater works
 
-Every Minecraft update moves the code and data the client uses. `client/Yorune_26_71.dll` carries a list of the 264 places it needs, with fingerprints of the game functions around them. The launcher looks for those functions in the installed game and reads the new numbers out of them. Several clues have to agree. What it can't find is switched off, and if something the whole client needs is missing, it makes nothing.
+Every Minecraft update moves the code and data the client uses. `client/Yorune_26_71.dll` carries a list of the 268 places it needs, with fingerprints of the game functions around them. The launcher looks for those functions in the installed game and reads the new numbers out of them. Several clues have to agree. What it can't find is switched off, and if something the whole client needs is missing, it makes nothing.
 
 On scrambled copies of 26.71 it gave no wrong values. Between two real versions of Mojang's server program (1.26.71 and the 1.27 preview), 3 of 6,000 answers were wrong with the most helpful clue, text, switched off. It hasn't been tried in a real newer game yet. `bash porter/test.sh` repeats that test.
 
@@ -68,6 +68,8 @@ python test_bots_26_71.py        # XrayBot and BaseFinder, played in a small mad
 python test_own_26_71.py         # the modules you write yourself
 python test_items_26_71.py       # the item menu
 python test_tab_26_71.py         # the Tab UI: arrow keys, settings, every look and language
+python test_camera_26_71.py      # CameraNoClip, also with the game's own camera code (needs Minecraft installed)
+python test_menu_keys_26_71.py   # XrayBot's keys in a menu, in the game's own movement step (needs Minecraft installed)
 python test_edits_26_71.py       # changing modules from the launcher
 python test_fix_26_71.py         # hitboxes and walls
 python test_swordbot_26_71.py

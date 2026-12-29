@@ -269,6 +269,7 @@ int main(int argc, char **argv) {
     for (int i = 1; i < argc; i++) {
         std::string a = argv[i];
         typed += " \"" + a + "\"";
+        if ((a == "--game" || a == "--out") && i + 1 < argc) typed += " \"" + std::string(argv[i + 1]) + "\"";      // the helpers need them too
         if (a == "--game" && i + 1 < argc) game = argv[++i];
         else if (a == "--out" && i + 1 < argc) out = fs::absolute(argv[++i]);
         else if (a == "--jobs" && i + 1 < argc) jobs = std::atoi(argv[++i]);

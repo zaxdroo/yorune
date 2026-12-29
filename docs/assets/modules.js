@@ -13,7 +13,7 @@ Combat: {
 },
 Visual: {
   AntiInvis: "Shows invisible players.", Arraylist: "Lists what you have switched on.", BlockESP: "Outlines the blocks you pick.",
-  BlockInfo: "Names the block you're looking at.", BlockOutline: "Recolours the block outline.", CaveFinder: "Shows you caves.",
+  BlockInfo: "Names the block you're looking at.", BlockOutline: "Recolours the block outline.", CameraNoClip: "Third-person camera goes through walls.", CaveFinder: "Shows you caves.",
   ESP: "Makes entities easier to spot.", Freelook: "Look around without turning.", Fullbright: "Turns the brightness all the way up.",
   GlintColor: "Recolours the enchantment glint.", HideAndSeekTool: "Highlights hidden players in hide and seek.",
   HitTimer: "Shows when your target can be hurt again.", ItemESP: "ESP for dropped items.", LowHealth: "Warns you when your health is low.",

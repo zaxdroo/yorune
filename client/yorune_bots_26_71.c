@@ -37,6 +37,8 @@ void bots_entry_table(void) {
 #define VT_DIG_GO            0x18u       /*           (position, face, player position, bool *done) */
 #define VT_DIG_STOP          0x20u       /*           (position) */
 #define OFF_DIGGING          0xB62u      /* set while the player digs: without it, going on starts again */
+#define MC_MOVE_INPUT        0x018B1887u /* MoveInputComponent, 0x64 bytes: the movement keys, +0x10 as they are held */
+#define MC_EXTERNAL_DATA     0xA8A30F19u /* ExternalDataComponent, in the registry's own drawer: what the game asks about the player */
 #define MC_DROP_SLOT         0x357F860u /* PlayerInventory: (slot, only clear it, all of it, container, scatter) */
 #define OFF_BAG_EMPTY        0xE0u       /* Inventory: the first empty place, or -1 */
 
@@ -742,12 +744,23 @@ static void dig_stop(uint8_t *gm) {
 static struct { Cell at[BEEN]; int n; } g_been;
 static void g_been_reset(void) { g_been.n = 0; }
 
+static uint8_t *move_keys(uint8_t *lp);
+static void let_go(uint8_t *keys);
+static void gate_close(void);
+static int your_keys(void);
+static void bot_move(void *self, uint8_t *keys);
+
 static void bot_stop(void *self) {
     (void)self;
     uint8_t *lp = local_player();
     if (lp && g_dig.on) { g_lp = lp; dig_stop(PTR(lp, OFF_GAME_MODE)); }
     g_dig.on = 0;
+    if (lp && g_walk.on && !your_keys()) {                                    /* no key stays down */
+        uint8_t *keys = move_keys(lp);
+        if (keys) let_go(keys);
+    }
     g_walk.on = 0;
+    gate_close();
     g_look.ticks = 0;
     g_mob.busy = g_mob.rest = g_mob.shot = g_mob.after = g_mob.hunt = g_mob.fails = 0;
     g_bot.state = SEARCH;
@@ -1959,7 +1972,61 @@ static void bot_think(void *self, void *gm) {
     append(g_bot.detail, at, sizeof g_bot.detail, "% looked through");
 }
 
-/* In a menu or in another window the game takes no keys, so there it is moved the way the keys would have moved it. */
+/* ---- keys in a menu --------------------------------------------------------------------------------------------
+ * Every tick the game asks an object whether you may move. In a menu or another window it says no: all movement keys are
+ * wiped, and the server hears that you stand still. Whoever is moved all the same gets pulled back. So while the bot works
+ * there, that one question is answered with yes, and the bot holds real keys: the game and the server see the same. */
+#define GATE_COPY 40
+static struct { void **object, **before; void *table[GATE_COPY + 1]; int open; } g_gate;
+
+static uint8_t gate_answer(void *self) {
+    typedef uint8_t (*ask_fn)(void *);
+    return g_gate.open || ((ask_fn)g_gate.before[1])(self);
+}
+
+static void gate_close(void) {
+    g_gate.open = 0;
+    if (g_gate.object && readable(g_gate.object, 8) && *g_gate.object == (void *)(g_gate.table + 1)) *g_gate.object = g_gate.before;
+    g_gate.object = 0;
+}
+
+/* registry + 0x20 .. + 0x28: a list of 0x30 bytes each, +0x10 the thing, +0x28 what it is, +0x2C 4 = empty. */
+static void **gate_find(uint8_t *reg) {
+    if (!readable(reg, 0x78)) return 0;
+    uint8_t *at = PTR(reg, 0x20), *end = PTR(reg, 0x28), *game = game_base();
+    uint32_t image = U32(game, U32(game, 0x3C) + 0x50);
+    if (end <= at || (uint64_t)(end - at) > 0x30u * 4096u || (uint64_t)(end - at) % 0x30u || !readable(at, (uint64_t)(end - at))) return 0;
+    for (; at < end; at += 0x30) {
+        if (U32(at, 0x28) != MC_EXTERNAL_DATA || U8(at, 0x2C) == 4) continue;
+        void **object = readable(PTR(at, 0x10), 8) ? *(void ***)PTR(at, 0x10) : 0;
+        if (!readable(object, 8)) return 0;
+        void **table = *object;
+        if (table == g_gate.table + 1) return object;
+        if (!readable(table - 1, (GATE_COPY + 1) * 8)) return 0;
+#ifndef OWN_BASES
+        for (int i = 0; i < 3; i++) if ((uint64_t)((uint8_t *)table[i] - game) >= image) return 0;       /* not the game's own code */
+#endif
+        (void)image;
+        return object;
+    }
+    return 0;
+}
+
+static int gate_open(uint8_t *lp) {
+    void **object = gate_find(PTR(lp, OFF_REGISTRY));
+    if (!object) { gate_close(); return 0; }
+    if (*object != (void *)(g_gate.table + 1)) {
+        g_gate.before = *object;
+        for (int i = 0; i <= GATE_COPY; i++) g_gate.table[i] = g_gate.before[i - 1];
+        g_gate.table[2] = (void *)gate_answer;
+        g_gate.object = object;
+        *object = g_gate.table + 1;
+    }
+    g_gate.open = 1;
+    return 1;
+}
+
+/* Only when the game does not let the keys through: it is moved the way the keys would have moved it. */
 static void drive(uint8_t *lp) {
     float *state = (float *)PTR(lp, OFF_STATE), *speed = state + 6;
     if (!readable(state, 36)) return;
@@ -1985,21 +2052,31 @@ static void bot_tick(void *self, void *gm) {
         float *state = (float *)PTR(g_lp, OFF_STATE);
         if (readable(state, 36) && state[7] > -0.16f) state[7] = between(state[7] - 0.05f, -0.16f, 1.0f);
     }
-    if (g_walk.on && g_bot.away && g_lp && g_lp == local_player()) drive(g_lp);
+    if (!(g_walk.on && g_bot.away && U8(self, XB_MENUS) && g_lp && g_lp == local_player())) { gate_close(); return; }
+    if (!gate_open(g_lp)) { drive(g_lp); return; }
+    uint8_t *keys = move_keys(g_lp);                                          /* also when the window is minimised and no frames come */
+    if (keys) bot_move(self, keys);
+}
+
+static uint8_t *move_keys(uint8_t *lp) { return element(pool(PTR(lp, OFF_REGISTRY), MC_MOVE_INPUT), U32(lp, OFF_ENTITY), 0x64); }
+
+static void let_go(uint8_t *keys) {                                           /* of forward, back, left, right, sprint and jump */
+    keys[0x10] &= 0x7Fu;
+    keys[0x11] &= 0x1Eu;
+    keys[0x12] &= 0xFEu;
+    F32(keys, 0x24) = F32(keys, 0x28) = 0.0f;
 }
 
 /* The keys that go where the bot wants, from wherever the camera looks. Your own keys take over at once. */
 static void bot_move(void *self, uint8_t *keys) {
     (void)self;
     uint8_t *lp = local_player();
-    if (!lp || !g_walk.on || !keys_usable() || your_keys()) return;
+    if (!lp || !g_walk.on || !(keys_usable() || g_gate.open) || your_keys()) return;
     float *turn = (float *)PTR(lp, OFF_ROTATION);
     if (!readable(turn, 8)) return;
     float yaw = turn[1] * 0.01745329f, s = sine(yaw), c = sine(yaw + 1.57079633f);
     float ahead = -s * g_walk.x + c * g_walk.z, left = c * g_walk.x + s * g_walk.z;
-    keys[0x10] &= 0x7Fu;
-    keys[0x11] &= 0x1Eu;
-    keys[0x12] &= 0xFEu;
+    let_go(keys);
     if (ahead > 0.3f) keys[0x11] |= 0x20u;
     if (ahead < -0.3f) keys[0x11] |= 0x40u;
     if (left > 0.3f) keys[0x11] |= 0x80u;
@@ -2014,7 +2091,7 @@ static void bot_send(void *self, uint8_t *packet) {
     if (!readable(packet, 0x90)) return;
     typedef int (*id_fn)(void *);
     int id = (*(id_fn **)packet)[1](packet);
-    if (id == 0x90 && g_walk.on && g_bot.away) {                             /* no keys in a menu: say how it moves all the same */
+    if (id == 0x90 && g_walk.on && g_bot.away && !g_gate.open) {             /* no keys there: say how it moves all the same */
         static const uint8_t moves[3] = {0x5C, 0x64, 0x80};
         float yaw = wrapped(F32(packet, 0x34)) * 0.01745329f, s = sine(yaw), c = sine(yaw + 1.57079633f);
         for (int i = 0; i < 3; i++) {

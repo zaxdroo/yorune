@@ -1827,6 +1827,10 @@ def main():
     # The HUD's FPS, coordinates ... boxes start six rows down, below the old one: read that number from where ours writes it.
     hud_patch(0x1801D6D4B, bytes.fromhex("f3440f1005") + struct.pack("<i", 0x1802FE868 - 0x1801D6D54),
               bytes.fromhex("f3440f1005") + struct.pack("<i", CGUI + 0xA8 - 0x1801D6D54), "HUD boxes start below the Tab UI")
+    # CameraNoClip: the hook on "hide what can't be seen" asks it first (yorune_extras_26_71.c, +0x08).
+    check_no_reloc_overlap(reloc_ranges, va_to_file_off(pe, 0x1800AAF04), 5, "culling hook")
+    hud_patch(0x1800AAF04, bytes.fromhex("89d64889cf"), b"\xe8" + struct.pack("<i", CGUI + EXTRAS_OFF + 8 - 0x1800AAF09),
+              "culling hook start -> CameraNoClip's answer")
     # Mouse cancel gate: swallow Minecraft clicks/scrolls whenever the main-menu Yorune menu or button is hit.
     o_mblk = va_to_file_off(pe, 0x1800AFD6F)
     check_no_reloc_overlap(reloc_ranges, o_mblk, 16, "mouse cancel gate -> cgui_should_block_mouse")

@@ -1,21 +1,18 @@
-A new Tab UI for changing modules while you play, smarter bots, and your own modules.
+The camera goes through walls, and XrayBot keeps walking while you're in a menu.
 
-## New in the game
+## New
 
-- **Tab UI:** the small menu at the top left is new. Walk through it with the arrow keys without stopping: pick a category, tap right to switch a module on or off, hold right to change its settings. It shows how many modules are on, their keys, switches, sliders and what each one does. It follows your menu's look and language. Turn it on or off with "TabGui" in the HUD module.
-- **XrayBot:** no more long waits. It looks for ores in new places by itself, checks that it really picked things up, throws out junk when your inventory gets full, and can build bridges, pillars and a shelter.
+- **CameraNoClip:** in third person the camera goes straight through walls and stays at its full distance, so your view isn't squeezed when you look around in tight places. Its setting "ShowBehind" keeps the game from hiding parts of the world while the camera is behind a wall. You find it in the Visual category.
 
-## New in the launcher
+## Fixed
 
-- **Create:** write your own modules in the launcher and use them in the game. The Offsets page shows what your modules can work with.
-- Settings are tiles now, with more to change.
-- Make the window bigger or smaller, or use it in full screen.
+- **XrayBot** no longer gets teleported back when you open a menu or use another window. It now holds real movement keys there, so the game and the world's server agree on where you are. If it stops completely in a menu, turn off "Enable Game Pause" and "Show Pause Menu on Focus Lost" in Minecraft's settings.
 
 ## For developers
 
-- The decompiler recognises functions by what they do as well as by their bytes, so it should keep working after more game updates.
+- The decompiler works again when you give it another game file or output folder.
 
-The Tab UI, the bot's new tricks and the Create page have only been tested outside the real game. Try them in a test world first.
+The bot fix has been tested outside the real game only, so try it in a test world first.
 
 ## Install
 

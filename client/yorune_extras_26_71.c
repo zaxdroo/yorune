@@ -1,7 +1,7 @@
 /*
  * Extra modules: AutoTool, Refill, ToolSaver, BlockInfo, PlayerAlert, LowHealth, and for PvP Criticals, WTap,
  * JumpReset, TargetStrafe, CrystalAura, TargetHUD, AutoWeapon, KeepRange, Juke, HitTimer; and for moving Speed, LongJump,
- * AirStrafe, FastFall, Parkour, FastSwim.
+ * AirStrafe, FastFall, Parkour, FastSwim; and CameraNoClip.
  *
  * Built by build_extras.sh into a flat blob that patch_yorune_26_71.py places at .cgui + 0x34000.
  * They are registered like the client's own modules, so the menu, module list, keybinds and saved
@@ -18,7 +18,10 @@ void extras_register(void *manager);
 
 __attribute__((naked, section(".text.entry")))
 void extras_entry_table(void) {
-    __asm__(".p2align 3\n jmp extras_register\n");
+    __asm__(".p2align 3\n jmp extras_register\n"
+            /* +0x08: called at the start of the client's hook on "hide what can't be seen" (rcx: renderer, edx: hide or not).
+             * Does the two instructions it stands in for, and answers "don't hide" while the camera is behind a wall. */
+            ".p2align 3\n movl %edx, %esi\n movq %rcx, %rdi\n cmpb $0, g_camera_blocked(%rip)\n je 1f\n xorl %esi, %esi\n 1: ret\n");
 }
 
 #include "yorune_shared_26_71.h"
@@ -1124,9 +1127,116 @@ NAME(airstrafe_name, "AirStrafe")
 NAME(fastfall_name, "FastFall")
 NAME(parkour_name, "Parkour")
 NAME(fastswim_name, "FastSwim")
+NAME(camera_name, "CameraNoClip")
+
+/* ---- CameraNoClip ------------------------------------------------------------------------------------
+ * The game pulls the third-person camera in front of whatever is between it and your head, but never closer than a
+ * smallest distance kept with each camera (0.25). With that set to the camera's own distance it stays where it is. */
+
+#define CN_SHOW              0x60u
+#define OFF_CI_MINECRAFT     0x1E0u
+#define OFF_MC_REGISTRY      0x130u      /* the registry the cameras live in, + 0x30 */
+#define MC_CAMERA_AVOID      0x4D1D154Du /* MinecraftCamera::CameraAvoidanceComponent, 0x40 bytes: +0x34 smallest distance */
+#define MC_CAMERA_ORBIT      0x2F0FC33Fu /* MinecraftCamera::CameraOrbitComponent, 0x4C bytes: +0x30 its distance now */
+#define MC_CAMERA_RENDER     0x119E772Bu /* the camera that is on the screen */
+#define MC_CAMERA            0x4F6047C7u /* MinecraftCamera::CameraComponent, 0x128 bytes: +0x48 where it is */
+#define CAMERA_NORMAL        0.25f
+
+__attribute__((used)) uint8_t g_camera_blocked;               /* read by extras_entry_table + 8, on the render thread */
+static struct { uint32_t id; float before, set; } g_cameras[16];
+static int g_camera_count;
+static uint8_t *g_camera_reg;
+static int64_t g_camera_until;
+
+static uint8_t *camera_registry(void) {
+    uint8_t *ci = PTR(dll_base(), RVA_CLIENT_INSTANCE);
+    uint8_t *mc = readable(ci, 0x680) ? PTR(ci, OFF_CI_MINECRAFT) : 0;
+    uint8_t *owner = readable(mc, 0x140) ? PTR(mc, OFF_MC_REGISTRY) : 0;
+    return readable(owner, 0xB0) ? owner + 0x30 : 0;
+}
+
+/* A camera's avoidance settings, if they look the way they should. */
+static uint8_t *camera_avoid(uint8_t *reg, uint32_t id) {
+    uint8_t *a = element(pool(reg, MC_CAMERA_AVOID), id, 0x40);
+    if (!a || U64(a, 0x00) > U64(a, 0x08) || U64(a, 0x18) > U64(a, 0x20)) return 0;
+    float smooth = F32(a, 0x30), low = F32(a, 0x34);
+    return smooth >= 0.0f && smooth < 10000.0f && low >= 0.0f && low < 200.0f ? a : 0;
+}
+
+static void camera_stop(void *self) {                         /* everything back, as far as it is still ours */
+    (void)self;
+    uint8_t *reg = g_camera_count ? camera_registry() : 0;
+    for (int i = 0; reg && reg == g_camera_reg && i < g_camera_count; i++) {
+        uint8_t *a = camera_avoid(reg, g_cameras[i].id);
+        if (a && F32(a, 0x34) == g_cameras[i].set) F32(a, 0x34) = g_cameras[i].before;
+    }
+    g_camera_count = 0;
+    g_camera_reg = 0;
+    g_camera_until = 0;
+    g_camera_blocked = 0;
+}
+
+static void camera_keep(uint8_t *reg) {
+    uint8_t *avoid = pool(reg, MC_CAMERA_AVOID), *orbit = pool(reg, MC_CAMERA_ORBIT);
+    if (!avoid || !orbit) return;
+    uint32_t *id = (uint32_t *)PTR(avoid, 0x20), *end = (uint32_t *)PTR(avoid, 0x28);
+    if (end <= id || end - id > 64 || !readable(id, (uint64_t)(end - id) * 4)) return;
+    if (reg != g_camera_reg) { g_camera_reg = reg; g_camera_count = 0; }
+    for (; id < end; id++) {
+        if (*id >= 0xFFFC0000u) continue;                     /* a freed place */
+        uint8_t *a = camera_avoid(reg, *id), *o = element(orbit, *id, 0x4C);
+        float away = o ? F32(o, 0x30) : 0.0f;
+        if (!a || !(away > 0.3f && away < 100.0f)) continue;
+        int i = 0;
+        while (i < g_camera_count && g_cameras[i].id != *id) i++;
+        if (i == 16) continue;
+        float low = F32(a, 0x34);
+        if (i == g_camera_count) {
+            g_cameras[g_camera_count++].id = *id;
+            g_cameras[i].before = low < away * 0.9f ? low : CAMERA_NORMAL;       /* not what this client left there before */
+        } else if (low != g_cameras[i].set) {
+            g_cameras[i].before = low < away * 0.9f ? low : CAMERA_NORMAL;       /* the game set it afresh */
+        }
+        F32(a, 0x34) = g_cameras[i].set = away;               /* exactly: more would push the camera further out */
+    }
+}
+
+/* Is there a block between your head and the camera, or around the camera? */
+static int camera_behind(uint8_t *lp, uint8_t *reg) {
+    uint8_t *shown = pool(reg, MC_CAMERA_RENDER);
+    uint32_t *id = shown ? (uint32_t *)PTR(shown, 0x20) : 0, *end = shown ? (uint32_t *)PTR(shown, 0x28) : 0;
+    if (end <= id || end - id > 64 || !readable(end - 1, 4)) return 0;
+    uint8_t *camera = element(pool(reg, MC_CAMERA), end[-1], 0x128);
+    float *head = (float *)PTR(lp, OFF_STATE);
+    Blocks b;
+    if (!camera || !readable(head, 12) || !blocks_open(lp, &b)) return 0;
+    float *eye = (float *)(camera + 0x48), d[3] = {eye[0] - head[0], eye[1] - head[1], eye[2] - head[2]};
+    float far = root(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+    if (!(far > 0.8f && far < 100.0f)) return 0;              /* first person */
+    int steps = (int)(far * 3.0f) + 1, last[3] = {0, 0, 0};
+    if (steps > 48) steps = 48;
+    for (int i = 1; i <= steps; i++) {
+        float t = (float)i / (float)steps;
+        int at[3] = {down(head[0] + d[0] * t), down(head[1] + d[1] * t), down(head[2] + d[2] * t)};
+        if (i > 1 && at[0] == last[0] && at[1] == last[1] && at[2] == last[2]) continue;
+        last[0] = at[0]; last[1] = at[1]; last[2] = at[2];
+        if (!empty_at(&b, at[0], at[1], at[2])) return 1;
+    }
+    return 0;
+}
+
+static void camera_draw(void *self, void *ctx) {              /* every frame, and also every tick */
+    (void)ctx;
+    uint8_t *lp = local_player(), *reg = lp ? camera_registry() : 0;
+    if (!reg) { g_camera_blocked = 0; return; }
+    camera_keep(reg);
+    int64_t now = now_ms();
+    if (U8(self, CN_SHOW) && camera_behind(lp, reg)) g_camera_until = now + 500;
+    g_camera_blocked = U8(self, CN_SHOW) && now < g_camera_until;
+}
 
 enum { AUTOTOOL, REFILL, SAVER, INFO, ALERT, LOW, CRIT, WTAP, RESET, STRAFE, CRYSTAL, TARGET,
-       WEAPON, KEEPRANGE, JUKE, HITTIMER, SPEED, LONGJUMP, AIRSTRAFE, FASTFALL, PARKOUR, FASTSWIM, COUNT };
+       WEAPON, KEEPRANGE, JUKE, HITTIMER, SPEED, LONGJUMP, AIRSTRAFE, FASTFALL, PARKOUR, FASTSWIM, CAMERA, COUNT };
 static uint8_t g_added;
 #include "yorune_adding_26_71.h"
 
@@ -1229,4 +1339,6 @@ void extras_register(void *manager) {
         listen(FASTSWIM, 0, (void *)wish_move);
         add_float(m, FS_SPEED, "Speed", "Blocks a second", 7.0f, 2.0f, 20.0f);
     }
+    if ((m = add_module(manager, CAMERA, 1, "CameraNoClip", "Through walls", camera_name, (void *)camera_draw, (void *)camera_stop, (void *)camera_draw)))
+        add_bool(m, CN_SHOW, "ShowBehind", "No missing bits", 1);
 }

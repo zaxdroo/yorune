@@ -22,7 +22,7 @@ EXTRAS = BASE + 0x45C000
 check.Dll = functools.lru_cache(None)(check.Dll)          # every scene uses the same file: read it once
 NAMES = ["AutoTool", "Refill", "ToolSaver", "BlockInfo", "PlayerAlert", "LowHealth",
          "Criticals", "WTap", "JumpReset", "TargetStrafe", "CrystalAura", "TargetHUD",
-         "AutoWeapon", "KeepRange", "Juke", "HitTimer", "Speed", "LongJump", "AirStrafe", "FastFall", "Parkour", "FastSwim"]
+         "AutoWeapon", "KeepRange", "Juke", "HitTimer", "Speed", "LongJump", "AirStrafe", "FastFall", "Parkour", "FastSwim", "CameraNoClip"]
 TICK, ENABLE, DISABLE, ATTACK, DRAW, MOVE = 0x40, 0x58, 0x60, 0x68, 0x78, 0x88
 OWNERS, TYPES, GROUND, WATER, BLOCKS = 0x85B93800, 0x4F6BA419, 0xC29078A0, 0x78E89F39, 0xA2E26A5A
 

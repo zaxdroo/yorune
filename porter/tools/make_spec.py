@@ -337,6 +337,8 @@ for sig, slot in ((63, "SurvivalMode.v.50"), (64, "PackA.v.28"), (65, "PackB.v.2
     if f"sig.{sig}" in wants and slot in wants: wants[f"sig.{sig}"]["needs"] = slot; wants[slot]["core"] = False
 for name, f in COMMANDS.items(): modules.append(dict(name=name, off=[(dll.off(f), "31c0c3")]))       # "it did not work"
 for w in wants.values():
+    if w["id"].startswith("key.MinecraftCamera::"):        # shared helpers use them, but only the camera modules need them
+        w["core"] = False; w["modules"] = {"CameraNoClip"} if "Avoidance" in w["id"] or "Orbit" in w["id"] else {"CameraNoClip", "Freecam"}
     w["modules"] = [] if w["core"] else sorted(w["modules"])
 # the version the client asks the game for at the start ("26" and "7" of 26.71), and the version it shows
 ask = insn(0x1801EA580), insn(0x1801EA585)

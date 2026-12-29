@@ -152,3 +152,7 @@ WasInWaterFlagComponent
 WasOnGroundFlagComponent
 WaterMoveComponent
 WaterSplashEffectComponent
+MinecraftCamera::CameraAvoidanceComponent
+MinecraftCamera::CameraComponent
+MinecraftCamera::CameraOrbitComponent
+MinecraftCamera::RenderCameraComponent

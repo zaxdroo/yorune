@@ -64,7 +64,7 @@ static int clash(float x, float y, float z) { for (int i = fl(x - .3f); i <= fl(
 /* monsters */
 typedef struct { uint8_t a[0x700]; float b[8], s[9]; int type; float hp; int cool, fuse, shots; uint8_t at[0x90]; } Mob; static Mob mobs[12]; static int nmobs;
 /* the registry: five lists */
-#define POOLS 6
+#define POOLS 7
 static uint8_t store[POOLS][0x100], nodes[POOLS * 32], ownd[128 * 8], typd[128 * 4], srcd[16 * 16], bodyd[64], headd[64]; static int64_t bucket[1]; static uint32_t page[POOLS][2048], ids[POOLS][128]; static void *pages[POOLS][1], *data[POOLS][1];
 static void put(int p, uint32_t id, int yes) { uint32_t *n = ids[p]; int c = (int)(*(uint32_t **)(store[p] + 0x28) - n), at = -1; for (int i = 0; i < c; i++) if (n[i] == id) at = i; if (yes && at < 0) { n[c] = id; page[p][id] = c; c++; } if (!yes && at >= 0) { n[at] = n[--c]; page[p][n[at]] = at; page[p][id] = 0xFFFFFFFF; } *(uint32_t **)(store[p] + 0x28) = n + c; }
 static void *lp_get(void *c) { (void)c; return lp; }
@@ -134,14 +134,23 @@ static void game(uint32_t rva, void *to) { VirtualAlloc(g_exe + (rva & ~0xFFFu),
 static void body(void) { box[0] = st[0] - .3f; box[3] = st[0] + .3f; box[1] = st[1] - 1.62f; box[4] = box[1] + 1.8f; box[2] = st[2] - .3f; box[5] = st[2] + .3f; }
 static void place(float x, float y, float z) { st[0] = x; st[1] = y + 1.62f; st[2] = z; st[6] = st[7] = st[8] = 0; body(); }
 static int spin = 1; static uint8_t you[4]; static float walked;
+/* The game asks this object every tick whether the player may move; in a menu it says no and all keys are wiped. The server works out the
+ * same movement from the same keys: whoever is pushed without them is put back to where the server has him. */
+static int pulled, noframes, asked; static float sync_[3], was_[2], owe_;
+static uint8_t gate_ask(void *o) { (void)o; asked++; return canuse; } static uint8_t gate_two(void *o) { (void)o; return 0; }
+static void *gatevt[41] = {0, 0, gate_ask, gate_two}, *gate[2] = {gatevt + 1}, *holder[1] = {gate}; static uint8_t ctx_[0x90];
+static void ctx_make(void) { for (int i = 0; i < 3; i++) { *(uint32_t *)(ctx_ + 0x30 * i + 0x28) = i == 1 ? 0xA8A30F19u : 0x1234u + i; ctx_[0x30 * i + 0x2C] = 1; *(void **)(ctx_ + 0x30 * i + 0x10) = i == 1 ? (void *)holder : (void *)gatevt; } *(void **)(reg + 0x20) = ctx_; *(void **)(reg + 0x28) = ctx_ + sizeof ctx_; }
+static void server_(void) { float x = st[6] - was_[0], z = st[8] - was_[1]; owe_ += (size_of(x) + size_of(z)) * 2; if (owe_ == 0) { sync_[0] = st[0]; sync_[1] = st[1]; sync_[2] = st[2]; } else if (owe_ > .4f) { st[0] = sync_[0]; st[1] = sync_[1]; st[2] = sync_[2]; st[6] = st[7] = st[8] = 0; owe_ = 0; pulled++; body(); } }
 static void lists(void) { for (int i = 0; i < 48; i++) if (things[i].on && things[i].age >= late) { *(void **)(ownd + 8 * page[0][40 + i]) = things[i].a; *(int *)(typd + 4 * page[1][40 + i]) = 64; } for (int i = 0; i < nmobs; i++) if (mobs[i].hp > 0) { *(void **)(ownd + 8 * page[0][20 + i]) = mobs[i].a; *(int *)(typd + 4 * page[1][20 + i]) = mobs[i].type; } }
 static void step_(void) {                                       /* one tick of the game: keys, moving, then the modules */
     tick_++; *(int *)(lp + OFF_TICKS) = tick_;
     if (spin) { rot[1] += (float)((int)(rnd() % 41) - 20); if (rot[1] > 180) rot[1] -= 360; if (rot[1] < -180) rot[1] += 360; rot[0] = (float)((int)(rnd() % 100) - 50); }
     float yaw0 = rot[1], pit0 = rot[0];
-    for (int i = 0; i < 0x64; i++) keys[i] = 0;
-    g_dll[RVA_KEYS_DOWN + 'W'] = you[0]; if (you[0]) { keys[0x11] |= 0x20; *(float *)(keys + 0x28) = 1; }
-    bot_move(mod, keys);
+    server_();
+    if (!noframes) for (int i = 0; i < 0x64; i++) keys[i] = 0;
+    g_dll[RVA_KEYS_DOWN + 'W'] = you[0]; if (you[0] && canuse) { keys[0x11] |= 0x20; *(float *)(keys + 0x28) = 1; }
+    if (!noframes) bot_move(mod, keys);
+    if (!((uint8_t (*)(void *))(*(void ***)gate)[1])(gate)) for (int i = 0; i < 0x64; i++) keys[i] = 0;
     float l = *(float *)(keys + 0x24), f = *(float *)(keys + 0x28), y = rot[1] * 0.01745329f, s = sine(y), c = sine(y + 1.57079633f), wx = c * l - s * f, wz = s * l + c * f; int jump = keys[0x10] >> 7;
     if (l * l + f * f > 1.05f) bad_dig++;
     float feet = box[1]; wet = at_(fl(st[0]), fl(feet + .4f), fl(st[2])) == B_WATER;
@@ -163,7 +172,7 @@ static void step_(void) {                                       /* one tick of t
     { static int air; air = eyes_wet() ? air + 1 : 0; if (air > 300 && air % 20 == 0) { hp -= 2; drowned++; } } if (hp <= 0) dead = 1; if (*(int *)(lp + OFF_HURT) > 0) --*(int *)(lp + OFF_HURT); if (tick_ % 80 == 0 && hp < 20) hp++;
     /* the game's own input code: no mouse button is held, so it lets go of what is being dug */
     if (lp[0xB62]) { lp[0xB62] = 0; g_stop(gm, 0); }
-    world_(); fake_ms += 50;
+    world_(); fake_ms += 50; was_[0] = st[6]; was_[1] = st[8];
     bot_tick(mod, gm);
     if (!digging && g_walk.x == 0 && g_walk.z == 0 && !g_walk.jump && !(wet)) { if (++still_ > longest_) longest_ = still_; if (still_ == 10) stood_ += 10; else if (still_ > 10) stood_++; } else still_ = 0;
     if (rot[1] != yaw0 || rot[0] != pit0) bad_dig++;             /* the camera is yours */
@@ -174,7 +183,7 @@ static void fill(int x0, int y0, int z0, int x1, int y1, int z1, uint8_t v) { fo
 static int count(uint8_t v) { int n = 0; for (int x = 0; x < SX; x++) for (int y = 0; y < SY; y++) for (int z = 0; z < SX; z++) n += w[x][y][z] == v; return n; }
 /* diamonds that are left although nothing dangerous touches them */
 static int easy(void) { int n = 0; for (int x = -79; x < 79; x++) for (int y = -62; y < 60; y++) for (int z = -79; z < 79; z++) if (at_(x, y, z) == B_DIAMOND) n += at_(x + 1, y, z) != B_LAVA && at_(x - 1, y, z) != B_LAVA && at_(x, y + 1, z) != B_LAVA && at_(x, y - 1, z) != B_LAVA && at_(x, y, z + 1) != B_LAVA && at_(x, y, z - 1) != B_LAVA; return n; }
-static void report(const char *what) { printf("%s ticks=%d mined=%d left=%d picked=%d dropped=%d got=%d torched=%d fallen=%d swallowed=%d placed=%d hp=%.0f lava=%d far=%d bad=%d nearlava=%d walls=%d digs=%d hits=%d dead=%d popups=%d walked=%.0f pos=%d,%d,%d status=%s gets=%d\n", what, tick_, g_bot.mined, count(B_DIAMOND), picked, dropped, GOT, torched, fallen, swallowed, placed, hp, in_lava, too_far, bad_dig, near_lava, walls, digs, hits, dead, popups, walked, g_bot.me.x, g_bot.me.y, g_bot.me.z, g_bot.status, gets_ / (tick_ ? tick_ : 1)); }
+static void report(const char *what) { printf("%s ticks=%d mined=%d left=%d picked=%d dropped=%d got=%d torched=%d fallen=%d swallowed=%d placed=%d hp=%.0f lava=%d far=%d bad=%d nearlava=%d walls=%d digs=%d hits=%d dead=%d popups=%d walked=%.0f pos=%d,%d,%d status=%s gets=%d pulled=%d\n", what, tick_, g_bot.mined, count(B_DIAMOND), picked, dropped, GOT, torched, fallen, swallowed, placed, hp, in_lava, too_far, bad_dig, near_lava, walls, digs, hits, dead, popups, walked, g_bot.me.x, g_bot.me.y, g_bot.me.z, g_bot.status, gets_ / (tick_ ? tick_ : 1), pulled); }
 static void set(uint32_t off, int v) { mod[off] = (uint8_t)v; }
 int main(int argc, char **argv) {
     const char *t = argv[1]; seed = argc > 2 ? 777u * (uint32_t)atoi(argv[2]) + 1 : 1;
@@ -193,10 +202,10 @@ int main(int argc, char **argv) {
     *(void **)(sup + 0xB8) = &bag; bagvt[7] = bag_get; bagvt[0xE0 / 8] = bag_empty;
     static const char *tool[7] = {"diamond_sword", "diamond_pickaxe", "iron_shovel", "minecraft:torch", "diamond", "minecraft:cobblestone", "minecraft:amethyst_shard"}; itemvt[VT_ITEM_DAMAGE / 8] = f_damage;
     for (int i = 0; i < 7; i++) { held[i] = item[i]; *(void **)(items[i] + 8) = &held[i]; items[i][0x22] = 1; *(void **)item[i] = itemvt; make_str((Str *)(item[i] + 0xD8), tool[i]); }
-    static const uint32_t key[POOLS] = {MC_ACTOR_OWNERS, MC_ACTOR_TYPES, HASH_BLOCK_SOURCE, MC_ON_GROUND, MC_IN_WATER, HASH_BODY_TURN}; void *dat[POOLS] = {ownd, typd, srcd, 0, 0, bodyd};
+    static const uint32_t key[POOLS] = {MC_ACTOR_OWNERS, MC_ACTOR_TYPES, HASH_BLOCK_SOURCE, MC_ON_GROUND, MC_IN_WATER, HASH_BODY_TURN, 0x018B1887u}; void *dat[POOLS] = {ownd, typd, srcd, 0, 0, bodyd, keys}; ctx_make();
     *(void **)(reg + 0x48) = bucket; *(void **)(reg + 0x50) = bucket + 1; *(void **)(reg + 0x68) = nodes; *(void **)(reg + 0x70) = nodes + sizeof nodes;
     for (int p = 0; p < POOLS; p++) { for (int i = 0; i < 2048; i++) page[p][i] = 0xFFFFFFFF; *(int64_t *)(nodes + 32 * p) = p + 1 < POOLS ? p + 1 : -1; *(uint32_t *)(nodes + 32 * p + 8) = key[p]; *(void **)(nodes + 32 * p + 16) = store[p]; pages[p][0] = page[p]; data[p][0] = dat[p]; *(void **)(store[p] + 8) = pages[p]; *(void **)(store[p] + 16) = pages[p] + 1; *(void **)(store[p] + 0x20) = *(void **)(store[p] + 0x28) = ids[p]; *(void **)(store[p] + 0x50) = data[p]; }
-    put(0, 5, 1); put(1, 5, 1); put(2, 5, 1); put(5, 5, 1); *(void **)ownd = lp; *(int *)typd = 319; *(void **)srcd = &src;
+    put(0, 5, 1); put(1, 5, 1); put(2, 5, 1); put(5, 5, 1); put(6, 5, 1); *(void **)ownd = lp; *(int *)typd = 319; *(void **)srcd = &src;
     for (int i = 0; i < 9; i++) if (i > 2) items[i][0x22] = 0; for (int i = 9; i < 36; i++) *(void **)(items[i] + 8) = &held[4]; gmvt[VT_BUILD / 8] = g_build; set(XB_TORCH, 1); set(XB_MENUS, 1); set(XB_BUILD, 1); set(XB_SHELTER, 1);
     set(XB_ORES, 1); set(XB_FIGHT, 1); set(XB_SWIM, 1); set(XB_FREE_LOOK, 1); set(XB_PREVIEW, 1); set(XB_INFO, 1); set(XB_BAG, 1); set(XB_COLLECT, 1); *(float *)(mod + XB_RANGE) = 24; *(float *)(mod + XB_LEVEL) = -53; *(float *)(mod + XB_HEALTH) = 8; bot_stop(mod);
 
@@ -257,7 +266,7 @@ int main(int argc, char **argv) {
     } else if (!strcmp(t, "sea")) {                               /* ores in the walls, the ceiling and the floor of deep water */
         fill(-79, -64, -79, 79, 40, 79, B_STONE); fill(-3, 0, -4, 16, 4, 4, B_AIR); fill(2, -8, -4, 14, -1, 4, B_WATER); fill(4, -3, -2, 8, -2, 2, B_STONE); set_(9, -4, 5, B_DIAMOND); set_(9, -5, 5, B_DIAMOND); set_(15, -6, 0, B_DIAMOND); set_(6, -3, 0, B_DIAMOND); set_(11, -9, -2, B_DIAMOND); set_(1, -3, -3, B_DIAMOND); place(-1.5f, 0, .5f); int under = 0, most = 0;
         for (int i = 0; i < 6000 && picked < 6; i++) { step_(); under = eyes_wet() ? under + 1 : 0; if (under > most) most = under; } printf("under=%d\n", most); report("end");
-    } else if (!strcmp(t, "menu")) {                              /* a menu is open all the time */
+    } else if (!strcmp(t, "menu") || !strcmp(t, "behind")) {      noframes = t[0] == 'b';                              /* a menu is open all the time */
         fill(-79, -64, -79, 79, 40, 79, B_STONE); fill(-2, 0, -2, 2, 2, 2, B_AIR); set_(8, 3, 0, B_DIAMOND); set_(-6, -2, 9, B_DIAMOND); set_(0, 0, -9, B_DIAMOND); fill(3, 0, -5, 5, 2, 5, B_AIR); fill(-5, -2, 4, -3, 0, 7, B_WATER); place(.5f, 0, .5f); canuse = 0; you[0] = 1; for (int i = 0; i < 5000 && picked < 3; i++) step_(); report("end");
         printf("before=%d\n", popups); fake_ms += 9000; step_(); printf("popups=%d %s\n", popups, last_popup);
     } else if (!strcmp(t, "you")) {                               /* you press W, open a menu, have a full bag, are hurt */
@@ -307,7 +316,7 @@ def main():
             return r.returncode, r.stdout
         worlds = [pool.submit(play, "mine", n) for n in range(1, 13)]
         wander = [pool.submit(play, "wander", n) for n in range(1, 7)]
-        runs = {n: pool.submit(play, n) for n in "junk stacks bridge nobridge lavalake tower shelter sealed scatter gravel gravel0 wayround shortcut sea menu lavaring bedrock water nowater dive climb explore mobs you protected draw camera xraylist bases register".split()}
+        runs = {n: pool.submit(play, n) for n in "junk stacks bridge nobridge lavalake tower shelter sealed scatter gravel gravel0 wayround shortcut sea menu behind lavaring bedrock water nowater dive climb explore mobs you protected draw camera xraylist bases register".split()}
         def one(n): code, out = runs[n].result(); return out if code == 0 else out + f"\nCRASH {code & 0xFFFFFFFF:#x}"
         num = lambda out, k: (lambda m: float(m.group(1)) if m else -999)(re.search(rf"\b{k}=(-?[\d.]+)", out))
         safe = lambda o: num(o, "lava") == 0 and num(o, "bad") == 0 and num(o, "nearlava") == 0 and num(o, "far") == 0 and num(o, "dead") == 0 and "CRASH" not in o
@@ -336,7 +345,9 @@ def main():
         o = one("sea"); check(f"ores around deep water: gets {num(o, 'picked'):.0f} of 6 in {num(o, 'ticks'):.0f} ticks, longest dive {num(o, 'under'):.0f}", safe(o) and num(o, "picked") == 6 and num(o, "under") < 290, o)
         o = one("gravel"); check(f"falling gravel: {num(o, 'torched'):.0f} torches break {num(o, 'fallen'):.0f} blocks of it", num(o, "picked") == 2 and num(o, "torched") > 0 and num(o, "fallen") > 2 and num(o, "swallowed") == 0 and num(o, "bad") == 0, o)
         o = one("gravel0"); check("gravel without torches: gets there too", num(o, "picked") == 2 and num(o, "swallowed") < 20 and num(o, "dead") == 0, o)
-        o = one("menu"); check(f"goes on in a menu while W is held there ({num(o, 'ticks'):.0f} ticks)", safe(o) and num(o, "picked") == 3, o)
+        o = one("menu"); check(f"goes on in a menu while W is held there ({num(o, 'ticks'):.0f} ticks), the server never pulls it back", safe(o) and num(o, "picked") == 3 and num(o, "pulled") == 0, o)
+        o = one("behind"); check(f"also behind other windows, without a picture ({num(o, 'ticks'):.0f} ticks)", safe(o) and num(o, "picked") == 3 and num(o, "pulled") == 0, o)
+        check("outside menus it is never pulled back either", all(num(w.result()[1], "pulled") == 0 for w in worlds), [num(w.result()[1], "pulled") for w in worlds])
         check("says so when the game stood still", "before=0" in o and "popups=1 Turn off Enable Game Pause in Settings" in o, o)
         o = one("lavaring"); check("leaves the diamond in the lava, gets the other one the long way", safe(o) and num(o, "mined") == 1 and num(o, "left") == 1, o)
         o = one("bedrock"); check("walled in by bedrock: gives up calmly", safe(o) and num(o, "digs") == 0 and num(o, "walked") < 6, o)
