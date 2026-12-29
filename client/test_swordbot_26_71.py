@@ -5,6 +5,7 @@ The bot code is real; the fight is a simple model (flat ground, rough knockback,
 so the numbers compare the two bots with each other. They do not predict real matches.
 Usage: py test_swordbot_26_71.py
 """
+from concurrent.futures import ProcessPoolExecutor
 import math
 import random
 import struct
@@ -307,6 +308,17 @@ def behaviour(new, names):
         check_that(f"{label} (no on-off flicker)", "S.S.S" not in sprint)
 
 
+def ratio(dll, names, settings, style):
+    """Hits dealt for every hit taken, over 24 fights with one kind of opponent."""
+    arena = Arena(dll, names, **settings)
+    dealt = taken = 0
+    for seed in range(900, 924):
+        arena.call(names["swordbot_on_enable"], arena.mod)
+        result = fight(arena, seed, style=style)
+        dealt, taken = dealt + result[0], taken + result[1]
+    return dealt / max(taken, 1)
+
+
 def main():
     old_dll, new_dll = OLD / "Yorune_26_71.dll", ROOT / "Yorune_26_71.dll"
     old_names = symbols(OLD / "hitbox_bow_ext_26_71.c")
@@ -315,19 +327,12 @@ def main():
 
     print("\nHits dealt / hits taken over 24 fights of 25 s per opponent (above 1.00 = winning)")
     print(f"  {'':22}" + "".join(f"{style:>16}" for style in STYLES))
-    for label, dll, names, settings in (("old bot", old_dll, old_names, dict(smart=0, edge=0)),
-                                        ("new, SmartFight off", new_dll, new_names, dict(smart=0)),
-                                        ("new, SmartFight on", new_dll, new_names, {})):
-        arena = Arena(dll, names, **settings)
-        row = []
-        for style in STYLES:
-            dealt = taken = 0
-            for seed in range(900, 924):
-                arena.call(names["swordbot_on_enable"], arena.mod)
-                result = fight(arena, seed, style=style)
-                dealt, taken = dealt + result[0], taken + result[1]
-            row.append(dealt / max(taken, 1))
-        print(f"  {label:22}" + "".join(f"{value:>16.2f}" for value in row))
+    kinds = (("old bot", old_dll, old_names, dict(smart=0, edge=0)), ("new, SmartFight off", new_dll, new_names, dict(smart=0)),
+             ("new, SmartFight on", new_dll, new_names, {}))
+    with ProcessPoolExecutor(6) as workers:                                  # every opponent on its own, side by side
+        rows = [[workers.submit(ratio, dll, names, settings, style) for style in STYLES] for label, dll, names, settings in kinds]
+        for (label, *_), row in zip(kinds, rows):
+            print(f"  {label:22}" + "".join(f"{job.result():>16.2f}" for job in row), flush=True)
     print("\nall behaviour checks passed" if not failures else f"\n{len(failures)} checks failed")
     return bool(failures)
 

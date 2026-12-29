@@ -30,6 +30,10 @@ pub struct LauncherConfig {
     /// Ask GitHub now and then whether there is a newer launcher.
     pub check_updates: bool,
     pub layout: u8, // 0 = tabs on the left, 1 = tabs along the top
+    /// Show news about Minecraft, from Mojang's own launcher feed.
+    pub news: bool,
+    /// The newest story when the news were last opened.
+    pub news_seen: String,
 }
 
 impl Default for LauncherConfig {
@@ -80,6 +84,8 @@ impl Default for LauncherConfig {
             welcomed: false,
             check_updates: true,
             layout: 0,
+            news: true,
+            news_seen: String::new(),
         }
     }
 }

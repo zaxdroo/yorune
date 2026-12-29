@@ -84,7 +84,9 @@ DIRECT = {0xBC4A90: ("alloc", "the game's memory allocator"), 0xBC4AD0: ("free",
           0x5E1A1D0: ("mesh_query", "mesh supplementary fields"), 0x2238370: ("tess_end", "Tessellator::end"),
           0x4B64A00: ("mesh_free", "Mesh::~Mesh"), 0x10813DD4: ("mesh_text", "text \"RenderMeshImmediately\""),
           0x33A4D90: ("break_speed", "Player block breaking speed"), 0x33CEA30: ("game_type", "Player game type"),
-          0x2B8A550: ("create_packet", "MinecraftPackets::createPacket")}
+          0x2B8A550: ("create_packet", "MinecraftPackets::createPacket"), 0xE662270: ("item_icon", "the drawing of an item in a menu"),
+          0x3279210: ("item_name", "the name of an item"), 0x32789F0: ("save_enchants", "saving an item's enchantments"),
+          0x325FAF0: ("max_stack", "the biggest stack of an item")}
 code_ranges = [(n, *dll.secs[n]) for n in (".text", ".hbext", ".cgui")]
 for rva, (id, name) in DIRECT.items():
     want(f"game.{id}", name, "Address", rva)
@@ -154,7 +156,8 @@ for va, cls, number in ((0x1801B9B1A, "GameMode", -0x78), (0x1801C2D1C, "GameMod
 # ---- 3. offsets in the added C code: build it again with each number changed and see which bytes move ----------------
 C_FUNCTIONS = {}
 BLOBS = {"hitbox_bow_ext_26_71": ("build_hbext.sh", ".hbext", 0), "yorune_fix_26_71": ("build_fix.sh", ".hbext", 0xAD00),
-         "yorune_extras_26_71": ("build_extras.sh", ".cgui", 0x29000), "clickgui_sidebar_26_71": ("build_menu.sh", ".cgui", 0)}
+         "yorune_extras_26_71": ("build_extras.sh", ".cgui", 0x34000), "clickgui_sidebar_26_71": ("build_menu.sh", ".cgui", 0),
+         "yorune_bots_26_71": ("build_bots.sh", ".cgui", 0x40000)}
 C_VALUES = {   # name in the C code -> (class, kind)
     "OFF_CI_GET_LP_VT": ("ClientInstance", "v"), "OFF_MG_SERVER_INST": ("MinecraftGame", "f"), "OFF_SI_MINECRAFT": ("ServerInstance", "f"),
     "OFF_MC_GAME_SESSION": ("Minecraft", "f"), "OFF_LEVEL_FETCH_VT": ("Level", "v"), "OFF_ACTOR_SV": ("Actor", "f"), "OFF_ACTOR_AABB": ("Actor", "f"),
@@ -165,8 +168,8 @@ C_VALUES = {   # name in the C code -> (class, kind)
     "OFF_MG_TEXTURES": ("MinecraftGame", "f"), "OFF_CI_MINECRAFT": ("ClientInstance", "f"), "OFF_CI_SENDER": ("ClientInstance", "f"), "OFF_CI_GUI": ("ClientInstance", "f"),
     "VT_SWING": ("LocalPlayer", "v"), "VT_SPRINT": ("LocalPlayer", "v"), "VT_ARMOR": ("LocalPlayer", "v"),
     "VT_ATTACK": ("GameMode", "v"), "VT_USE_ITEM": ("GameMode", "v"), "VT_BUILD": ("GameMode", "v"), "VT_RELEASE": ("GameMode", "v"),
-    "OFF_MC_REGISTRY": ("Minecraft", "f"), "OFF_LEVEL_HIT": ("Level", "f")}
-ROOMY = {"VT_ATTACK", "VT_BUILD"}               # stored in four bytes although small
+    "OFF_PLAYER_CREATIVE": ("Player", "f"), "OFF_DIGGING": ("Player", "f"), "VT_DIG_START": ("GameMode", "v"), "VT_DIG_GO": ("GameMode", "v"), "VT_DIG_STOP": ("GameMode", "v"), "VT_ITEM_DAMAGE": ("Item", "v"), "OFF_MC_REGISTRY": ("Minecraft", "f"), "OFF_LEVEL_HIT": ("Level", "f")}
+ROOMY = {"VT_ATTACK", "VT_BUILD", "VT_DIG_START", "VT_DIG_GO", "VT_DIG_STOP"}               # stored in four bytes although small
 def compile_blob(source, script, names=False):
     """names: remember where the functions are. Only for the real code: in a changed one they are elsewhere."""
     with tempfile.TemporaryDirectory() as t:
@@ -174,7 +177,7 @@ def compile_blob(source, script, names=False):
         (t / "cgui.ld").write_bytes((CLIENT / "cgui.ld").read_bytes())
         for f in CLIENT.glob("*.h"): (t / f.name).write_bytes(f.read_bytes())
         (t / script).write_bytes((CLIENT / script).read_bytes().replace(b"-Wall", b"-w"))
-        name = {"build_hbext.sh": "hitbox_bow_ext_26_71", "build_fix.sh": "yorune_fix_26_71", "build_extras.sh": "yorune_extras_26_71", "build_menu.sh": "clickgui_sidebar_26_71"}[script]
+        name = {"build_hbext.sh": "hitbox_bow_ext_26_71", "build_fix.sh": "yorune_fix_26_71", "build_extras.sh": "yorune_extras_26_71", "build_menu.sh": "clickgui_sidebar_26_71", "build_bots.sh": "yorune_bots_26_71"}[script]
         (t / f"{name}.c").write_text(source, encoding="utf-8")
         s = (t / script).read_bytes().replace(b'rm -rf "$t"', b'nm "$t"/*.exe > names.txt; rm -rf "$t"'); (t / script).write_bytes(s)
         subprocess.run(["bash", script], cwd=t, check=True, capture_output=True)
@@ -217,8 +220,10 @@ def look_for(name, script, text, plain, macro):
 jobs = {}
 for name, (script, section, place) in BLOBS.items():
     text = (CLIENT / f"{name}.c").read_text(encoding="utf-8")
+    shared = '#include "yorune_shared_26_71.h"\n'                       # its numbers have to be found too
+    own_text = text.replace(shared, ""); text = text.replace(shared, (CLIENT / "yorune_shared_26_71.h").read_text(encoding="utf-8"))
     plain = compile_blob(text, script, names=True)
-    jobs[name] = plain, text, {m: pool.submit(sites_of, name, script, text, plain, m) for m in C_VALUES}
+    jobs[name] = plain, own_text, {m: pool.submit(sites_of, name, script, text, plain, m) for m in C_VALUES}
 for name, (plain, text, macros) in jobs.items():
     script, section, place = BLOBS[name]
     raw = dll.secs[section][3] + place; va0 = check.BASE + dll.secs[section][1] + place
@@ -227,7 +232,7 @@ for name, (plain, text, macros) in jobs.items():
     for macro, job in macros.items():
         if job.result() is None: continue
         number, width, found = job.result(); cls, kind = C_VALUES[macro]
-        assert found or len(re.findall(rf"\b{macro}\b", text)) == 1, (name, macro)      # defined but never used
+        assert found or len(re.findall(rf"\b{macro}\b", text)) <= 1, (name, macro)      # defined but never used; one from the shared file may belong to a helper this file does not call
         for at, add in found.items(): site(raw + at, width, value(cls, kind, number), add, va=va0 + at)
 
 CACHE_FILE.write_text(json.dumps({k: CACHE[k] for k in KEPT}))
@@ -255,7 +260,11 @@ COMMANDS = {}
 # ---- who needs what -----------------------------------------------------------------------------------------------
 C_OWNER = [(r"^automace", "AutoMace"), (r"^sb_|^swordbot", "SwordBot"), (r"^autotool", "AutoTool"), (r"^refill", "Refill"), (r"^saver", "ToolSaver"),
            (r"^info", "BlockInfo"), (r"^alert", "PlayerAlert"), (r"^low", "LowHealth"), (r"^crit", "Criticals"), (r"^wtap", "WTap"), (r"^reset", "JumpReset"),
-           (r"^strafe", "TargetStrafe"), (r"^crystal", "CrystalAura"), (r"^target", "TargetHUD"), (r"^fly_sp", "Fly"), (r"^freecam", "Freecam"), (r"^hitbox", "Hitbox")]
+           (r"^strafe", "TargetStrafe"), (r"^crystal", "CrystalAura"), (r"^target", "TargetHUD"), (r"^fly_sp", "Fly"), (r"^freecam", "Freecam"), (r"^hitbox", "Hitbox"),
+           (r"^weapon", "AutoWeapon"), (r"^keeprange", "KeepRange"), (r"^juke", "Juke"), (r"^hittimer", "HitTimer"), (r"^speed", "Speed"), (r"^longjump", "LongJump"),
+           (r"^airstrafe", "AirStrafe"), (r"^fastfall", "FastFall"), (r"^parkour", "Parkour"), (r"^fastswim", "FastSwim"),
+           (r"^bot_|^dig|^follow|^defend|^plan_|^search_some|^pick_target|^explore", "XrayBot"), (r"^base_|^found|^next_chunk", "BaseFinder"),
+           (r"^im_|^render_items|^cgui_items", "Items menu")]
 def owners(va):
     """(modules, is it part of the client itself)"""
     if va >= check.BASE + 0x41C000:                             # added code: the function's name says whose it is
@@ -319,6 +328,9 @@ for vt, name in sorted(dll.modules.items(), key=lambda x: x[1]):
         to = says_no if slot == 0xC8 else NOTHING if slot in (0xB8, 0xC0) else dll.qword(PLAIN + slot)
         if dll.qword(vt + slot) != to: off.append((dll.off(vt + slot), struct.pack("<Q", to).hex()))
     modules.append(dict(name=name, off=off))
+
+# the Items tab finds no player, and says so
+modules.append(dict(name="Items menu", off=[(dll.off(next(a for a, n in C_FUNCTIONS.items() if n == "im_player")), "31c0c3")]))
 
 # a hook on a class table's function: without its number the hook is left out, like one whose table was not found
 for sig, slot in ((63, "SurvivalMode.v.50"), (64, "PackA.v.28"), (65, "PackB.v.28")):

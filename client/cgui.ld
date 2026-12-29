@@ -16,6 +16,7 @@ SECTIONS
     .data ALIGN(16) : { *(.data*) }
     .bss ALIGN(16) : { *(.bss*) *(COMMON) }
     _cgui_end = .;
+    ASSERT(_cgui_end <= 0x18045C000, "the menu reaches the extra modules")
     /DISCARD/ : {
         *(.pdata*)
         *(.xdata*)

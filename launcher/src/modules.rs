@@ -480,7 +480,7 @@ mod tests {
     #[test]
     fn the_list_is_complete() {
         let (dir, m) = fresh(None);
-        assert_eq!(m.list.len(), 146);
+        assert_eq!(m.list.len(), 158);
         assert!(m.list.iter().all(|x| x.category < 7 && !x.name.is_empty()));
         for s in m.list.iter().flat_map(|x| &x.settings) {
             match &s.kind {

@@ -1,15 +1,22 @@
-The logs now tell you much more.
+New modules that play for you, an item menu, and Minecraft news in the launcher.
 
-## New
+## New in the game
 
-- **Crashes explained:** when Minecraft crashes, the log says why, in which file and where, and whether it was the client.
-- **Every step of loading:** what the launcher did, how long it took, and the client's last words when it doesn't start.
-- **Changes are noted:** modules and settings you change in the launcher or in the game, with the old and the new value.
-- **Kept in a file:** logs are still there after a crash or a restart. The client's logs of the last ten games are kept too.
-- **New Logs page:** launcher and client in one list by time, with colours, search, "Problems only" and "Details".
-- **Save report:** one text file with everything needed to find a problem. It's only saved on your computer, never sent, and your Windows user name is taken out of folder names.
+- **XrayBot:** pick your ores and it finds them, digs to them, mines the whole vein and picks up what falls out. It keeps away from lava, swims, fights monsters, and puts a torch under falling gravel if you have torches in your hotbar. You see its route and the blocks it will break. It goes on in menus and in the background if you turn off "Enable Game Pause" and "Show Pause Menu on Focus Lost" in Minecraft's settings.
+- **BaseFinder:** searches the chunks around you for chests, beacons and other signs of a base, and lists each place with what is in it.
+- **Items menu:** a new tab in the menu to search items, give them to yourself and enchant them. It only works in your own single-player worlds.
+- **Ten more modules:** AutoWeapon, KeepRange, Juke and HitTimer for fights; Speed, LongJump, AirStrafe, FastFall, Parkour and FastSwim for moving.
 
-The client itself is the same as in 26.71.2.
+## New in the launcher
+
+- **Minecraft news:** headlines with pictures at the top right. Click one to read all the news and what each game update changed. You can turn it off in Settings.
+- The Modules page has all the new modules.
+
+## Fixed
+
+- Loading the client twice in the same game no longer crashes it.
+
+XrayBot is brand new and has mostly been tested outside the real game. Try it in a test world first, and tell me what its info card said if it does something odd.
 
 ## Install
 

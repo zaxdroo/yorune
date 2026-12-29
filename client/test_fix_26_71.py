@@ -252,8 +252,40 @@ def hitbox():
         check_that(f"melee hitbox, {name}", all(abs(a - b) < 1e-5 for a, b in zip(w.floats(box, 8), expected)))
 
 
+def second_load():
+    """The client was removed and loaded again while the game stayed open: its entity lists of last time are still
+    in the game, and their function table was unloaded with the old client."""
+    print("Loading the client again without restarting the game")
+    table, w = BASE + 0x318A40, World({})
+    w.q(BASE + 0x339FD8, GAME + 0x9010)
+    w.stubs[GAME + 0x9010] = lambda: GAME
+    blocks, mine = w.alloc(0x800), w.alloc(0x12000)                                    # per-thread memory of the client
+    for i in range(0x100): w.q(blocks + 8 * i, mine)
+    w.q(0x58, blocks), w.mu.mem_write(mine + 0x110E4, b"\0\0\0\x80")
+    for getter, name in ((0x1801CA8A0, "Hitbox"), (0x180099640, "the other one")):
+        for kind, before, after in (("left by a removed client", 0x7FF821538A40, table), ("our own", table, table), ("the game's", GAME + 0x5000, GAME + 0x5000)):
+            w.stubs[BASE + 0x2BE590] = lambda w=w: (w.mu.mem_write(w.reg(UC_X86_REG_RCX), b"\xff" * 4), 0)[1]        # once-only set-up: begin
+            w.stubs[BASE + 0x2BE670] = lambda w=w: (w.mu.mem_write(w.reg(UC_X86_REG_RCX), b"\1\0\0\x80"), 0)[1]      # ... and done
+            reg, buckets, nodes, held = w.alloc(0x80), w.alloc(16), w.alloc(64), w.alloc(0x80)
+            storage, entities = held + 0x10, w.alloc(64)
+            w.q(reg + 0x48, buckets), w.q(reg + 0x50, buckets + 8), w.q(reg + 0x68, nodes), w.q(reg + 0x70, nodes + 32)
+            w.q(nodes, 0xFFFFFFFFFFFFFFFF), w.mu.mem_write(nodes + 8, struct.pack("<I", 0x137FE8E9)), w.q(nodes + 16, storage)
+            w.q(storage, before), w.q(storage + 0x20, entities), w.q(storage + 0x28, entities), w.q(storage + 0x38, 0x7FF8215F5A88)
+            w.mu.mem_write(storage + 0x40, b"\1"), w.q(storage + 0x48, 0x3FFFF)
+            w.call(getter, reg, 0x137FE8E9)
+            got = w.reg(UC_X86_REG_RAX)
+            info = w.u(storage + 0x38)
+            check_that(f"{name}, {kind}", got == storage and w.u(storage) == after and
+                       (BASE <= info < BASE + 0x500000 if before not in (table, GAME + 0x5000) else info == 0x7FF8215F5A88))
+            if kind == "our own" or before == GAME + 0x5000: continue
+            try: w.mu.reg_write(UC_X86_REG_RAX, 0); w.call(w.u(w.u(storage) + 0x18), storage); ok = True      # what crashed: emptying it
+            except Exception: ok = False
+            check_that(f"{name}, {kind}: emptying it works", ok)
+
+
 if __name__ == "__main__":
     movement()
     hitbox()
+    second_load()
     print("\nall passed" if not failures else f"\n{len(failures)} failed")
     raise SystemExit(bool(failures))

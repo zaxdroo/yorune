@@ -84,18 +84,19 @@ if __name__ == "__main__":
             found[name] = dict(name=name, category=cat, tip=tip, settings=s)
     # three name themselves in another way: recognised by where they are made
     # my own modules, from their source
-    LINE = re.compile(r'add_(bool|float)\((?:base, )?\w+, (?:\w+, )?"([^"]+)",\s*"([^"]*)",(.*)\);')
+    LINE = re.compile(r'add_(bool|float)\((?:base, )?\w+, (?:[\w +]+, )?"([^"]+)",\s*"([^"]*)",(.*)\);')
     def own(source, start, end, name, cat, tip):
         body = source[source.index(start):]; body = body[:body.index(end)]; out = [dict(name="Visible", kind="bool", tip="Show it in the module list", default=True)]
         for kind, n, t, rest in LINE.findall(body):
             v = [float(x.rstrip("f")) for x in re.findall(r"(?<![\w.])-?\d+(?:\.\d+)?f?(?![\w.])", rest)]
             out.append(dict(name=n, kind="bool", tip=t, default=bool(v[-1])) if kind == "bool" else dict(name=n, kind="float", tip=t, default=v[-3], min=v[-2], max=v[-1]))
         found[name] = dict(name=name, category=cat, tip=tip, settings=out)
-    hb, ex = ((ROOT / f).read_text(encoding="utf-8") for f in ("hitbox_bow_ext_26_71.c", "yorune_extras_26_71.c"))
+    hb, ex, bots = ((ROOT / f).read_text(encoding="utf-8") for f in ("hitbox_bow_ext_26_71.c", "yorune_extras_26_71.c", "yorune_bots_26_71.c"))
     own(hb, "static void swordbot_register_internal(uint8_t *base, void *modmgr) {", "uint32_t hash = SWORDBOT_HASH", "SwordBot", 0, "Fights with a sword for you")
     own(hb, "void automace_register(void *modmgr) {", "uint32_t hash = AUTOMACE_HASH", "AutoMace", 0, "Handles mace hits for you")
+    ex += "\n" + bots[bots.index("void bots_register("):]
     marks = list(re.finditer(r'add_module\(manager, \w+, (\d), "(\w+)", "([^"]*)"', ex))
-    for m, nxt in zip(marks, marks[1:] + [None]): own(ex[m.start():nxt.start() if nxt else m.start() + 400] + "#END#", "add_module", "#END#", m.group(2), int(m.group(1)), m.group(3))
+    for m, nxt in zip(marks, marks[1:] + [None]): own(ex[m.start():nxt.start() if nxt else m.start() + 4000] + "#END#", "add_module", "#END#", m.group(2), int(m.group(1)), m.group(3))
     print(len(found), "modules,", sum(len(m["settings"]) for m in found.values()), "settings,", len(trouble), "with trouble")
     for t in trouble[:20]: print("  ", t)
     # two that build themselves in a way this cannot follow: their switches, by hand

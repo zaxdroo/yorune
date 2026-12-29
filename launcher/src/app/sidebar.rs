@@ -37,18 +37,21 @@ impl LauncherApp {
         y = name.bottom() + 16.0;
 
         // ---- the tabs; the dark marker glides to the open one
-        let at = TABS.iter().position(|x| x.0 == self.tab).unwrap_or(0);
+        let listed = TABS.iter().position(|x| x.0 == self.tab); // the news page is not in the list
+        let at = listed.unwrap_or(0);
         let top = y;
         let time = if self.cfg.mascot_animated { 0.2 } else { 0.0 };
         let mark = ctx.animate_value_with_time(ui.id().with("mark"), at as f32, time);
         let row = |i: f32| Rect::from_min_size(Pos2::new(left, top + i * (ROW_H + 2.0)), Vec2::new(width, ROW_H));
         // it stretches a little while it moves
         let stretch = (at as f32 - mark).abs().min(1.0) * 5.0;
-        ui.painter().rect_filled(row(mark).expand2(Vec2::new(-stretch * 0.4, stretch * 0.5)), pal.cr(13.0), pal.ink);
+        if listed.is_some() {
+            ui.painter().rect_filled(row(mark).expand2(Vec2::new(-stretch * 0.4, stretch * 0.5)), pal.cr(13.0), pal.ink);
+        }
         for (i, (tab, name)) in TABS.into_iter().enumerate() {
             let r = row(i as f32);
             let resp = ui.interact(r, ui.id().with(name), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
-            let near = (1.0 - (i as f32 - mark).abs()).clamp(0.0, 1.0);
+            let near = if listed.is_some() { (1.0 - (i as f32 - mark).abs()).clamp(0.0, 1.0) } else { 0.0 };
             let hover = ctx.animate_bool_with_time(resp.id, resp.hovered() && self.tab != tab, 0.12);
             if hover > 0.0 {
                 ui.painter().rect_filled(r, pal.cr(13.0), pal.paper.gamma_multiply(hover * 0.9));
@@ -95,7 +98,8 @@ impl LauncherApp {
             Tab::Modules => Some("play"),
             Tab::Builds => Some("box"),
             Tab::Theme => Some("paint"),
-            Tab::Logs => Some("read"),
+            Tab::News if self.news_pose_taken() => None,
+            Tab::Logs | Tab::News => Some("read"),
             Tab::Settings => Some("wrench"),
         };
         if let Some(pose) = pose.filter(|_| room.height() > 110.0) {

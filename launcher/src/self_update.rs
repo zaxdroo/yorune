@@ -254,7 +254,7 @@ fn unzip(zip: &[u8]) -> Option<Vec<(String, Vec<u8>)>> {
 }
 
 /// Downloads a file with Windows' own HTTPS.
-fn get(url: &str, most: usize, progress: &dyn Fn(u64, Option<u64>)) -> Result<Vec<u8>, String> {
+pub(crate) fn get(url: &str, most: usize, progress: &dyn Fn(u64, Option<u64>)) -> Result<Vec<u8>, String> {
     #[cfg(feature = "shots")]
     let url = &std::env::var("YORUNE_TEST_SERVER").map_or(url.to_owned(), |s| format!("{s}/{}", url.rsplit('/').next().unwrap_or_default()));
     let (secure, rest) = match url.strip_prefix("https://") {

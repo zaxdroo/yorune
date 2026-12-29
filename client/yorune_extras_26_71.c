@@ -1,83 +1,18 @@
 /*
  * Extra modules: AutoTool, Refill, ToolSaver, BlockInfo, PlayerAlert, LowHealth, and for PvP Criticals, WTap,
- * JumpReset, TargetStrafe, CrystalAura, TargetHUD.
+ * JumpReset, TargetStrafe, CrystalAura, TargetHUD, AutoWeapon, KeepRange, Juke, HitTimer; and for moving Speed, LongJump,
+ * AirStrafe, FastFall, Parkour, FastSwim.
  *
- * Built by build_extras.sh into a flat blob that patch_yorune_26_71.py places at .cgui + 0x29000.
+ * Built by build_extras.sh into a flat blob that patch_yorune_26_71.py places at .cgui + 0x34000.
  * They are registered like the client's own modules, so the menu, module list, keybinds and saved
  * settings treat them the same. No imports and no relocations: everything is reached from the DLL base.
  * Setting names and tooltips stay within 15 letters: the client may free longer ones.
  */
 #include <stdint.h>
 
-#define EXTRAS_RVA           0x451000u
-
-#define RVA_GAME_DATA        0x3BA1C0u
-#define RVA_CLIENT_INSTANCE  0x3BA1D0u
-#define RVA_LOCAL_PLAYER     0x3BA1D8u
-#define RVA_IAT_BADREAD      0x33A0F8u
-#define RVA_IAT_GETMODULE    0x339FD8u
-#define RVA_CAN_USE_KEYS     0x09CDE0u
-#define RVA_IS_LEFT_DOWN     0x09CE30u
-#define RVA_FOREACH_ENTITY   0x09D160u
-#define RVA_ADD_POPUP        0x09EA10u  /* (gameData, shared_ptr *out, title, text, bool) */
-#define RVA_GET_NAME_TAG     0x07A120u
-#define RVA_GET_ATTRIBUTE    0x07A140u
-#define RVA_STACK_DAMAGE     0x03B6B0u  /* short used(ItemStack *) */
-#define RVA_STACK_MAX_DAMAGE 0x03C170u  /* short max(ItemStack *) */
-#define RVA_CLOCK_NOW_MS     0x0026A0u
-#define RVA_OPERATOR_NEW     0x2BE4F0u
-#define RVA_IMODULE_CTOR     0x181B10u
-#define RVA_REG_BOOL         0x183920u
-#define RVA_REG_FLOAT        0x18D320u
-#define RVA_DEFAULT_COND     0x3D5A18u
-#define RVA_PLAIN_VTABLE     0x317F50u  /* ToggleSounds: nothing but the base class's functions */
-#define RVA_DO_NOTHING       0x015BB0u
-#define RVA_REGISTER_OTHERS  0x41C080u  /* AutoMace and SwordBot, and before them the client's last one */
-#define RVA_RBTREE_INSERT    0x03D7C0u
-#define RVA_MAP2_INSERT      0x221790u
-#define RVA_DRAW_SET_COLOR   0x00BCD0u
-#define RVA_GET_TESSELLATOR  0x00BE90u
-#define RVA_GET_SCREEN_CTX   0x00BEA0u
-#define RVA_GET_UI_MATERIAL  0x00BEB0u
-#define RVA_TESS_BEGIN       0x02E6E0u
-#define RVA_TESS_COLOR       0x02ECD0u
-#define RVA_TESS_VERTEX      0x02E890u
-#define RVA_RENDER_MESH      0x037930u
-#define RVA_DRAW_TEXT        0x00C1B0u
-#define RVA_TEXT_WIDTH       0x00B2A0u
-#define RVA_TEXT_HEIGHT      0x00BED0u
-#define RVA_DRAW_FLUSH       0x00BF10u
-
-/* the game, 26.71 */
-#define MC_CREATE_PACKET     0x2B8A550u
-#define MC_BREAK_SPEED       0x33A4D90u /* float(player, block): share of the block broken per tick, held item included */
-#define MC_GAME_TYPE         0x33CEA30u /* int(player + 8) */
-/* A game number that must have room to grow: always stored in four bytes, so the updater can change it. */
-#define ROOMY(n) ({ uint32_t v_; __asm__("movl %1, %0" : "=r"(v_) : "i"(n)); v_; })
-#define OFF_CI_SENDER        0x200u
-#define OFF_CI_GUI           0x678u
-#define OFF_LEVEL_HIT        0x1E8u
-#define VT_SWING             0x368u
-#define VT_SPRINT            0x470u
-#define VT_ARMOR             0x4D8u
-#define VT_ATTACK            0x78u
-#define VT_BUILD             0x30u
-#define OFF_REGISTRY         0x10u
-#define OFF_ENTITY           0x18u
-#define OFF_LEVEL            0x200u
-#define OFF_CATEGORIES       0x240u     /* 1 = player, 2 = mob */
-#define OFF_STATE            0x248u
-#define OFF_REMOVED          0x299u
-#define OFF_SUPPLIES         0x5F8u
-#define OFF_GAME_MODE        0xAE0u
-#define HASH_BLOCK_SOURCE    0xA2E26A5Au
-
-typedef struct {
-    union { char buf[16]; const char *ptr; } u;
-    uint64_t size, cap;
-} Str;
-
-typedef struct { uint8_t *ptr, *ctrl; } Shared;
+#define EXTRAS_RVA           0x45C000u
+#define MY_RVA               EXTRAS_RVA
+#define MY_ENTRY             "extras_entry_table"
 
 void extras_register(void *manager);
 
@@ -86,390 +21,7 @@ void extras_entry_table(void) {
     __asm__(".p2align 3\n jmp extras_register\n");
 }
 
-static inline uint8_t *dll_base(void) {
-    uint8_t *p;
-    __asm__("leaq extras_entry_table(%%rip), %0" : "=r"(p));
-    return p - EXTRAS_RVA;
-}
-
-static uint8_t *game_base(void) {
-    uint8_t *peb;
-    __asm__("movq %%gs:0x60, %0" : "=r"(peb));
-    return *(uint8_t **)(peb + 0x10);
-}
-
-#define CALL(type, rva)  ((type)(dll_base() + (rva)))
-#define PTR(p, off)      (*(uint8_t **)((uint8_t *)(p) + (off)))
-#define I32(p, off)      (*(int32_t *)((uint8_t *)(p) + (off)))
-#define U32(p, off)      (*(uint32_t *)((uint8_t *)(p) + (off)))
-#define U64(p, off)      (*(uint64_t *)((uint8_t *)(p) + (off)))
-#define F32(p, off)      (*(float *)((uint8_t *)(p) + (off)))
-#define U8(p, off)       (*((uint8_t *)(p) + (off)))
-
-static int readable(const void *p, uint64_t n) {
-    typedef int (*bad_fn)(const void *, uint64_t);
-    if ((uint64_t)p < 0x10000u) return 0;
-    return !(*(bad_fn *)(dll_base() + RVA_IAT_BADREAD))(p, n);
-}
-
-/* ---- text ---------------------------------------------------------------------------------------- */
-
-static uint64_t length(const char *s) {
-    uint64_t n = 0;
-    while (s[n]) n++;
-    return n;
-}
-
-static int append(char *out, int at, int cap, const char *s) {
-    while (*s && at + 1 < cap) out[at++] = *s++;
-    out[at] = 0;
-    return at;
-}
-
-static int append_int(char *out, int at, int cap, int v) {
-    char digits[12];
-    int n = 0;
-    if (v < 0) { at = append(out, at, cap, "-"); v = -v; }
-    do { digits[n++] = (char)('0' + v % 10); v /= 10; } while (v && n < 11);
-    while (n && at + 1 < cap) out[at++] = digits[--n];
-    out[at] = 0;
-    return at;
-}
-
-/* A string the client only reads or copies: long ones stay in our memory. */
-static void make_str(Str *s, const char *text) {
-    uint64_t n = length(text);
-    s->size = n;
-    if (n < 16) {
-        for (uint64_t i = 0; i <= n; i++) s->u.buf[i] = text[i];
-        s->cap = 15;
-    } else {
-        s->u.ptr = text;
-        s->cap = n | 15;
-    }
-}
-
-/* The game's std::string at p, or 0 if it does not look like one. */
-static const char *str_at(const uint8_t *p, uint64_t limit, uint64_t *n) {
-    if (!readable(p, 32)) return 0;
-    uint64_t size = U64(p, 16), cap = U64(p, 24);
-    if (!size || size > limit || cap < size || cap > 65536) return 0;
-    const char *text = cap >= 16 ? *(const char *const *)p : (const char *)p;
-    if (!readable(text, size)) return 0;
-    *n = size;
-    return text;
-}
-
-/* "minecraft:oak_log" -> "Oak Log" */
-static void pretty(char *out, int cap, const char *s, uint64_t n) {
-    uint64_t i = 0;
-    for (uint64_t k = 0; k < n; k++)
-        if (s[k] == ':') i = k + 1;
-    int at = 0, up = 1;
-    for (; i < n && at + 1 < cap; i++) {
-        char c = s[i] == '_' ? ' ' : s[i];
-        if (up && c >= 'a' && c <= 'z') c = (char)(c - 32);
-        up = c == ' ';
-        out[at++] = c;
-    }
-    out[at] = 0;
-}
-
-static void copy_n(char *out, int cap, const char *s, uint64_t n) {
-    int at = 0;
-    for (uint64_t i = 0; i < n && at + 1 < cap; i++) out[at++] = s[i];
-    out[at] = 0;
-}
-
-/* ---- the player, items and blocks ------------------------------------------------------------------ */
-
-static uint8_t *local_player(void) {
-    uint8_t *lp = PTR(dll_base(), RVA_LOCAL_PLAYER);
-    return readable(lp, 0xB70) ? lp : 0;
-}
-
-static int keys_usable(void) {
-    typedef uint8_t (*fn)(void);
-    return CALL(fn, RVA_CAN_USE_KEYS)() != 0;
-}
-
-static int left_down(void) {
-    typedef uint8_t (*fn)(void);
-    return CALL(fn, RVA_IS_LEFT_DOWN)() != 0;
-}
-
-static int64_t now_ms(void) {
-    typedef int64_t (*fn)(void);
-    return CALL(fn, RVA_CLOCK_NOW_MS)();
-}
-
-typedef struct { uint8_t *supplies, *container; } Hotbar;
-
-static int hotbar(uint8_t *lp, Hotbar *h) {
-    h->supplies = PTR(lp, OFF_SUPPLIES);
-    if (!readable(h->supplies, 0xC0) || U8(h->supplies, 0xB0)) return 0;   /* 0xB0: hand hidden by the game */
-    h->container = PTR(h->supplies, 0xB8);
-    if (!readable(h->container, 8) || !readable(*(void **)h->container, 0x40)) return 0;
-    int slot = I32(h->supplies, 0x10);
-    return slot >= 0 && slot < 9;
-}
-
-static uint8_t *stack_in(Hotbar *h, int slot) {
-    typedef uint8_t *(*fn)(void *, int);
-    uint8_t *stack = (*(fn **)h->container)[0x38 / 8](h->container, slot);
-    return readable(stack, 0x28) ? stack : 0;
-}
-
-/* The Item a stack is made of; 0 for an empty slot. */
-static uint8_t *item_of(uint8_t *stack) {
-    if (!stack || !U8(stack, 0x22)) return 0;
-    uint8_t **weak = (uint8_t **)PTR(stack, 8);
-    if (!readable(weak, 8) || !readable(*weak, 0x230)) return 0;
-    return *weak;
-}
-
-static const char *item_name(uint8_t *item, uint64_t *n) {
-    return str_at(item + 0xD8, 64, n);
-}
-
-/* Uses left before it breaks, or -1 for something that does not wear out. */
-static int uses_left(uint8_t *stack) {
-    typedef int16_t (*fn)(void *);
-    int most = CALL(fn, RVA_STACK_MAX_DAMAGE)(stack);
-    if (most <= 0) return -1;
-    int left = most - CALL(fn, RVA_STACK_DAMAGE)(stack);
-    return left < 0 ? 0 : left;
-}
-
-/* Selects a hotbar slot and tells the server, as pressing its number does. */
-static void select_slot(Hotbar *h, int slot) {
-    I32(h->supplies, 0x10) = slot;
-    uint8_t *ci = PTR(dll_base(), RVA_CLIENT_INSTANCE);
-    uint8_t *sender = readable(ci, 0x208) ? PTR(ci, OFF_CI_SENDER) : 0;
-    if (!readable(sender, 8)) return;
-    Shared packet = {0, 0};
-    typedef void *(*create_fn)(Shared *, int);
-    ((create_fn)(game_base() + MC_CREATE_PACKET))(&packet, 0x30);          /* PlayerHotbarPacket */
-    if (packet.ptr) {
-        I32(packet.ptr, 0x30) = slot;
-        *(uint16_t *)(packet.ptr + 0x34) = 1;                                /* select it; container 0 */
-        typedef void (*send_fn)(void *, void *);
-        (*(send_fn **)sender)[0x20 / 8](sender, packet.ptr);
-    }
-    if (packet.ctrl) {
-        typedef void (*free_fn)(void *);
-        free_fn *vt = *(free_fn **)packet.ctrl;
-        if (!__atomic_sub_fetch((int32_t *)(packet.ctrl + 8), 1, __ATOMIC_ACQ_REL)) {
-            vt[0](packet.ctrl);
-            if (!__atomic_sub_fetch((int32_t *)(packet.ctrl + 12), 1, __ATOMIC_ACQ_REL)) vt[1](packet.ctrl);
-        }
-    }
-}
-
-static uint8_t *block_source(uint8_t *lp) {
-    uint8_t *reg = PTR(lp, OFF_REGISTRY);
-    if (!readable(reg, 0x78)) return 0;
-    uint32_t id = U32(lp, OFF_ENTITY);
-    int64_t *buckets = (int64_t *)PTR(reg, 0x48);
-    uint64_t count = (uint64_t)(PTR(reg, 0x50) - (uint8_t *)buckets) / 8;
-    uint8_t *nodes = PTR(reg, 0x68), *storage = 0;
-    if (!count || count > 0x10000 || !readable(buckets, count * 8)) return 0;
-    int64_t at = buckets[(count - 1) & HASH_BLOCK_SOURCE];
-    for (int i = 0; at != -1 && i < 1000; i++) {
-        uint8_t *node = nodes + at * 32;
-        if (!readable(node, 24)) return 0;
-        if (U32(node, 8) == HASH_BLOCK_SOURCE) { storage = PTR(node, 0x10); break; }
-        at = *(int64_t *)node;
-    }
-    if (!readable(storage, 0x60)) return 0;
-    uint64_t page_no = (id & 0x3FFFF) >> 11;
-    uint8_t **pages = (uint8_t **)PTR(storage, 8);
-    if (page_no >= (uint64_t)(PTR(storage, 0x10) - (uint8_t *)pages) / 8 || !readable(pages + page_no, 8)) return 0;
-    uint32_t *page = (uint32_t *)pages[page_no];
-    if (!readable(page, 0x2000)) return 0;
-    uint32_t packed = page[id & 0x7FF];
-    if (((id & 0xFFFC0000u) ^ packed) >= 0x3FFFFu) return 0;
-    uint8_t **data = (uint8_t **)PTR(storage, 0x50);
-    uint32_t index = packed & 0x3FFFF;
-    if (!readable(data + (index >> 7), 8)) return 0;
-    uint8_t *element = data[index >> 7] + (index & 0x7F) * 16;
-    if (!readable(element, 8)) return 0;
-    uint8_t *source = *(uint8_t **)element;
-    return readable(source, 8) ? source : 0;
-}
-
-/* What the crosshair is on: 0 = a block, 1 = an entity, -1 = nothing. */
-static int looking_at(uint8_t *lp, uint8_t **hit) {
-    uint8_t *level = PTR(lp, OFF_LEVEL);
-    if (!readable(level, 0x1F0)) return -1;
-    *hit = PTR(level, OFF_LEVEL_HIT);
-    if (!readable(*hit, 0x40)) return -1;
-    int kind = I32(*hit, 0x18);
-    return kind == 0 || kind == 1 ? kind : -1;
-}
-
-static uint8_t *block_at(uint8_t *lp, const int32_t *pos) {
-    uint8_t *source = block_source(lp);
-    if (!source) return 0;
-    uint8_t *game = game_base(), **vt = *(uint8_t ***)source;
-    uint32_t image = U32(game, U32(game, 0x3C) + 0x50);
-    if (!readable(vt, 24) || (uint64_t)(vt[2] - game) >= image) return 0;
-    typedef uint8_t *(*fn)(void *, const int32_t *);
-    uint8_t *block = ((fn)vt[2])(source, pos);
-    return readable(block, 0x70) && readable(PTR(block, 0x68), 0x200) ? block : 0;
-}
-
-/* The block's "minecraft:..." name; where it sits is found once by looking, so no offset is assumed. */
-__attribute__((section(".data"))) static int32_t g_name_off = -1;
-
-static const char *block_name(uint8_t *block, uint64_t *n) {
-    uint8_t *legacy = PTR(block, 0x68);
-    for (int off = g_name_off < 0 ? 0 : g_name_off; off <= 0x1E0; off += 8) {
-        const char *s = str_at(legacy + off, 80, n);
-        if (s && *n > 10) {
-            const char *want = "minecraft:";
-            int k = 0;
-            while (k < 10 && s[k] == want[k]) k++;
-            if (k == 10) { g_name_off = off; return s; }
-        }
-        if (g_name_off >= 0) return s;       /* a block added by an add-on has its own prefix */
-    }
-    return 0;
-}
-
-static int ends(const char *s, uint64_t n, const char *with) {
-    uint64_t k = length(with);
-    if (n < k) return 0;
-    for (uint64_t i = 0; i < k; i++)
-        if (s[n - k + i] != with[i]) return 0;
-    return 1;
-}
-
-static float health(uint8_t *actor) {
-    typedef uint8_t *(*fn)(void *, int);
-    uint8_t *a = CALL(fn, RVA_GET_ATTRIBUTE)(actor, 7);
-    return readable(a, 0x80) ? F32(a, 0x7C) : -1.0f;
-}
-
-/* First line of an actor's name tag, without colour codes. */
-static int name_tag(uint8_t *actor, char *out, int cap) {
-    typedef uint8_t *(*fn)(void *);
-    uint64_t n;
-    const char *s = str_at(CALL(fn, RVA_GET_NAME_TAG)(actor), 1024, &n);
-    int at = 0;
-    out[0] = 0;
-    if (!s) return 0;
-    for (uint64_t i = 0; i < n && s[i] != '\n' && at + 1 < cap; i++) {
-        if ((uint8_t)s[i] == 0xC2 && i + 2 < n && (uint8_t)s[i + 1] == 0xA7) { i += 2; continue; }
-        out[at++] = s[i];
-    }
-    while (at && ((uint8_t)out[at - 1] & 0xC0) == 0x80 && n > (uint64_t)at) at--;   /* not half a letter */
-    if (at && (uint8_t)out[at - 1] >= 0xC0) at--;
-    out[at] = 0;
-    return at;
-}
-
-static float distance(uint8_t *a, uint8_t *b) {
-    float *p = (float *)PTR(a, OFF_STATE), *q = (float *)PTR(b, OFF_STATE);
-    if (!readable(p, 12) || !readable(q, 12)) return 1e9f;
-    float x = p[0] - q[0], y = p[1] - q[1], z = p[2] - q[2], r = x * x + y * y + z * z;
-    __asm__("sqrtss %1, %0" : "=x"(r) : "x"(r));
-    return r;
-}
-
-static void popup(const char *title, const char *text) {
-    Str a, b;
-    make_str(&a, title);
-    make_str(&b, text);
-    Shared out = {0, 0};
-    typedef void *(*fn)(void *, Shared *, Str *, Str *, uint8_t);
-    CALL(fn, RVA_ADD_POPUP)(dll_base() + RVA_GAME_DATA, &out, &a, &b, 0);
-    if (out.ctrl && !__atomic_sub_fetch((int32_t *)(out.ctrl + 8), 1, __ATOMIC_ACQ_REL)) {
-        typedef void (*free_fn)(void *);
-        free_fn *vt = *(free_fn **)out.ctrl;
-        vt[0](out.ctrl);
-        if (!__atomic_sub_fetch((int32_t *)(out.ctrl + 12), 1, __ATOMIC_ACQ_REL)) vt[1](out.ctrl);
-    }
-}
-
-/* ---- drawing: off-white cards with an ink outline, like the menu ------------------------------------ */
-
-typedef struct { float r, g, b, a; } Color;
-static uint8_t *g_tess;
-
-static void draw_begin(void) {
-    typedef void *(*get_fn)(void);
-    typedef void (*color_fn)(float, float, float, float);
-    typedef void (*begin_fn)(void *, uint8_t, int, uint8_t);
-    CALL(color_fn, RVA_DRAW_SET_COLOR)(1.0f, 1.0f, 1.0f, 1.0f);
-    g_tess = CALL(get_fn, RVA_GET_TESSELLATOR)();
-    if (g_tess) CALL(begin_fn, RVA_TESS_BEGIN)(g_tess, 2, 0, 0);
-}
-
-static void draw_end(void) {
-    typedef void *(*get_fn)(void);
-    typedef void (*mesh_fn)(void *, void *, void *);
-    void *material = CALL(get_fn, RVA_GET_UI_MATERIAL)(), *screen = CALL(get_fn, RVA_GET_SCREEN_CTX)();
-    if (screen && g_tess && material) CALL(mesh_fn, RVA_RENDER_MESH)(screen, g_tess, material);
-    g_tess = 0;
-}
-
-static void rect(float x0, float y0, float x1, float y1, Color c) {
-    if (!g_tess || x1 <= x0 || y1 <= y0) return;
-    typedef void (*color_fn)(void *, float, float, float, float);
-    typedef void (*vertex_fn)(void *, float, float, float);
-    CALL(color_fn, RVA_TESS_COLOR)(g_tess, c.r, c.g, c.b, c.a);
-    vertex_fn v = CALL(vertex_fn, RVA_TESS_VERTEX);
-    v(g_tess, x0, y1, 0.0f); v(g_tess, x1, y1, 0.0f); v(g_tess, x1, y0, 0.0f);
-    v(g_tess, x1, y0, 0.0f); v(g_tess, x0, y0, 0.0f); v(g_tess, x0, y1, 0.0f);
-}
-
-#define INK    ((Color){0.10f, 0.09f, 0.10f, 1.0f})
-#define PAPER  ((Color){0.96f, 0.94f, 0.90f, 0.95f})
-#define RED    ((Color){0.86f, 0.22f, 0.22f, 1.0f})
-#define GREY   ((Color){0.42f, 0.40f, 0.40f, 1.0f})
-
-static void card(float x0, float y0, float x1, float y1) {
-    rect(x0 - 1.2f, y0 - 1.2f, x1 + 1.2f, y1 + 1.2f, INK);
-    rect(x0, y0, x1, y1, PAPER);
-}
-
-static float text_width(const char *s, float size) {
-    Str t;
-    make_str(&t, s);
-    typedef float (*fn)(const Str *, float, int);
-    return CALL(fn, RVA_TEXT_WIDTH)(&t, size, 3);
-}
-
-static float text_height(float size) {
-    typedef float (*fn)(float, int);
-    return CALL(fn, RVA_TEXT_HEIGHT)(size, 3);
-}
-
-static void text(float x, float y, const char *s, float size, Color c) {
-    if (!s[0]) return;
-    Str t;
-    make_str(&t, s);
-    float pos[2] = {x, y}, color[4] = {c.r, c.g, c.b, c.a};
-    typedef void (*fn)(const float *, const Str *, const float *, float, float, int, uint8_t);
-    CALL(fn, RVA_DRAW_TEXT)(pos, &t, color, size, c.a, 3, 0);
-}
-
-static void flush(void) {
-    typedef void (*fn)(void);
-    CALL(fn, RVA_DRAW_FLUSH)();
-}
-
-/* Only while playing: never over a menu. */
-static int can_draw(float *w, float *h) {
-    if (!local_player() || !keys_usable()) return 0;
-    uint8_t *ci = PTR(dll_base(), RVA_CLIENT_INSTANCE);
-    uint8_t *gui = readable(ci, 0x680) ? PTR(ci, OFF_CI_GUI) : 0;
-    if (!readable(gui, 0x58)) return 0;
-    *w = F32(gui, 0x50);
-    *h = F32(gui, 0x54);
-    return *w > 50.0f && *h > 50.0f;
-}
+#include "yorune_shared_26_71.h"
 
 /* ---- AutoTool ---------------------------------------------------------------------------------------- */
 
@@ -479,11 +31,6 @@ static int can_draw(float *w, float *h) {
 
 /* -1 = none. `ours` is the slot AutoTool chose, `before` the one to go back to. */
 __attribute__((section(".data"))) static struct { int ours, before, idle; } g_tool = {-1, -1, 0};
-
-static float break_speed(uint8_t *lp, uint8_t *block) {
-    typedef float (*fn)(void *, void *);
-    return ((fn)(game_base() + MC_BREAK_SPEED))(lp, block);
-}
 
 static void autotool_stop(void *self) {
     (void)self;
@@ -857,99 +404,6 @@ static void low_draw(void *self, void *ctx) {
 
 /* ---- fighting: shared by the PvP modules --------------------------------------------------------------------- */
 
-#define MC_ACTOR_TYPES       0x4F6BA419u /* ActorTypeComponent, 4 bytes each */
-#define MC_ACTOR_OWNERS      0x85B93800u /* ActorOwnerComponent: the Actor of every entity, 8 bytes each */
-#define MC_ON_GROUND         0xC29078A0u /* flags: an entity either has them or not */
-#define MC_IN_WATER          0x78E89F39u
-#define TYPE_PLAYER          319
-#define TYPE_CRYSTAL         71
-#define OFF_TICKS            0x1C0u
-#define OFF_HURT             0x1C4u      /* 10 when hurt, then counts down */
-#define OFF_BOX              0x250u      /* {min[3], max[3]} */
-#define OFF_ROTATION         0x258u      /* {pitch, yaw} */
-#define RVA_GROUND_AHEAD     0x426D20u   /* yorune_fix: something to stand on there, and no lava? */
-#define IMMUNE_TICKS         10          /* a target cannot be hurt again sooner */
-
-static uint8_t *pool(uint8_t *reg, uint32_t key) {
-    if (!readable(reg, 0x78)) return 0;
-    int64_t *buckets = (int64_t *)PTR(reg, 0x48);
-    uint64_t count = (uint64_t)(PTR(reg, 0x50) - (uint8_t *)buckets) / 8;
-    uint8_t *nodes = PTR(reg, 0x68);
-    if (!count || count > 0x10000 || !readable(buckets, count * 8)) return 0;
-    int64_t at = buckets[(count - 1) & key];
-    for (int i = 0; at != -1 && i < 1000; i++) {
-        uint8_t *node = nodes + at * 32;
-        if (!readable(node, 24)) return 0;
-        if (U32(node, 8) == key) return readable(PTR(node, 0x10), 0x60) ? PTR(node, 0x10) : 0;
-        at = *(int64_t *)node;
-    }
-    return 0;
-}
-
-/* The entity's place in a pool, or -1 when it does not have that component. */
-static int place_in(uint8_t *storage, uint32_t id) {
-    if (!storage) return -1;
-    uint64_t page_no = (id & 0x3FFFF) >> 11;
-    uint8_t **pages = (uint8_t **)PTR(storage, 8);
-    if (page_no >= (uint64_t)(PTR(storage, 0x10) - (uint8_t *)pages) / 8 || !readable(pages + page_no, 8)) return -1;
-    uint32_t *page = (uint32_t *)pages[page_no];
-    if (!readable(page, 0x2000)) return -1;
-    uint32_t packed = page[id & 0x7FF];
-    return ((id & 0xFFFC0000u) ^ packed) < 0x3FFFFu ? (int)(packed & 0x3FFFF) : -1;
-}
-
-static uint8_t *element(uint8_t *storage, uint32_t id, uint32_t stride) {
-    int i = place_in(storage, id);
-    uint8_t **data = i < 0 ? 0 : (uint8_t **)PTR(storage, 0x50);
-    if (!readable(data + (i >> 7), 8)) return 0;
-    uint8_t *e = data[i >> 7] + (uint32_t)(i & 0x7F) * stride;
-    return readable(e, stride) ? e : 0;
-}
-
-static int has(uint8_t *actor, uint32_t key) {
-    return place_in(pool(PTR(actor, OFF_REGISTRY), key), U32(actor, OFF_ENTITY)) >= 0;
-}
-
-typedef struct { uint8_t *actor; int type; } Someone;
-static Someone g_all[512];                                    /* filled afresh by whoever needs it */
-
-/* Everyone in the world, up to `cap`. */
-static int everyone(uint8_t *lp, Someone *out, int cap) {
-    uint8_t *reg = PTR(lp, OFF_REGISTRY), *owners = pool(reg, MC_ACTOR_OWNERS), *types = pool(reg, MC_ACTOR_TYPES);
-    if (!owners || !types) return 0;
-    uint32_t *id = (uint32_t *)PTR(owners, 0x20), *end = (uint32_t *)PTR(owners, 0x28);
-    if (end < id || end - id > 20000 || (end > id && !readable(id, (uint64_t)(end - id) * 4))) return 0;
-    int n = 0;
-    for (; id < end && n < cap; id++) {
-        if (*id >= 0xFFFC0000u) continue;                     /* a freed place */
-        uint8_t *owner = element(owners, *id, 8), *type = element(types, *id, 4);
-        uint8_t *actor = owner ? *(uint8_t **)owner : 0;
-        if (!type || !readable(actor, 0x2A0) || U8(actor, OFF_REMOVED)) continue;
-        out[n].actor = actor;
-        out[n++].type = I32(type, 0);
-    }
-    return n;
-}
-
-static float root(float v) {
-    __asm__("sqrtss %1, %0" : "=x"(v) : "x"(v));
-    return v;
-}
-
-static float sine(float x) {                                 /* good to about 0.001 */
-    const float pi = 3.14159265f;
-    while (x > pi) x -= 2.0f * pi;
-    while (x < -pi) x += 2.0f * pi;
-    float s = x * x;
-    return x * (1.0f - s / 6.0f * (1.0f - s / 20.0f * (1.0f - s / 42.0f * (1.0f - s / 72.0f))));
-}
-
-static uint32_t dice(void) {
-    __attribute__((section(".data"))) static uint32_t s = 0x9E3779B9u;
-    s ^= s << 13; s ^= s >> 17; s ^= s << 5;
-    return s;
-}
-
 /* What every PvP module wants to know. The first one to run in a tick brings it up to date. */
 static struct {
     uint8_t *me, *target;
@@ -992,21 +446,9 @@ static int fight_attack(uint8_t *actor) {
     return 1;
 }
 
-/* the player's movement keys as the game is about to use them */
-#define MOVE_JUMP(m)     ((m)[0x10] |= 0x80u)
-#define MOVE_FORWARD     0x20u        /* in byte 0x11, with 0x01 sprint, 0x40 back, 0x80 left; right is 0x01 in 0x12 */
-
 static void sprint(uint8_t *lp, uint8_t on) {
     typedef void (*fn)(void *, uint8_t);
     (*(fn **)lp)[VT_SPRINT / 8](lp, on);
-}
-
-static float flat_distance(uint8_t *a, uint8_t *b, float *x, float *z) {
-    float *p = (float *)PTR(a, OFF_STATE), *q = (float *)PTR(b, OFF_STATE);
-    if (!readable(p, 36) || !readable(q, 36)) return 1e9f;
-    *x = q[0] - p[0];
-    *z = q[2] - p[2];
-    return root(*x * *x + *z * *z);
 }
 
 /* ---- Criticals ------------------------------------------------------------------------------------------------- */
@@ -1179,41 +621,6 @@ static void strafe_move(void *self, uint8_t *keys) {
 static int g_crystal_wait;
 
 static void crystal_stop(void *self) { (void)self; g_crystal_wait = 0; }
-
-typedef struct { uint8_t *source; uint8_t *(*get)(void *, const int32_t *); } Blocks;
-
-static int blocks_open(uint8_t *lp, Blocks *b) {
-    uint8_t *game = game_base();
-    b->source = block_source(lp);
-    if (!b->source) return 0;
-    uint8_t **vt = *(uint8_t ***)b->source;
-    if (!readable(vt, 24) || (uint64_t)(vt[2] - game) >= U32(game, U32(game, 0x3C) + 0x50)) return 0;
-    b->get = (uint8_t *(*)(void *, const int32_t *))vt[2];
-    return 1;
-}
-
-static uint8_t *legacy_at(Blocks *b, int x, int y, int z) {
-    int32_t pos[3] = {x, y, z};
-    uint8_t *block = b->get(b->source, pos);
-    if (!readable(block, 0x70)) return 0;
-    uint8_t *legacy = PTR(block, 0x68);
-    return readable(legacy, 0x200) ? legacy : 0;
-}
-
-/* Air, for placing into (or something an explosion passes through). Unreadable counts as solid. */
-static int empty_at(Blocks *b, int x, int y, int z) {
-    int32_t pos[3] = {x, y, z};
-    uint8_t *block = b->get(b->source, pos);
-    uint64_t n;
-    if (!readable(block, 0x70) || !readable(PTR(block, 0x68), 0x200)) return 0;
-    const char *s = block_name(block, &n);
-    return s && ends(s, n, ":air");
-}
-
-static int down(float v) {
-    int i = (int)v;
-    return v < (float)i ? i - 1 : i;
-}
 
 /* How much of a hit gets through armour: 4% less for each point. Enchantments are not counted, so real damage is lower. */
 static float through_armor(uint8_t *player) {
@@ -1407,10 +814,294 @@ static void target_draw(void *self, void *ctx) {
     flush();
 }
 
+/* ---- moving: shared by the movement modules --------------------------------------------------------------------------- */
+
+/* Where the keys want to go, in the world, as of the last time the game read them. */
+static struct { float x, z; int stamp, jump; } g_wish;
+
+static void wish_move(void *self, uint8_t *keys) {
+    (void)self;
+    uint8_t *lp = local_player();
+    g_wish.x = g_wish.z = 0.0f;
+    g_wish.jump = 0;
+    if (!lp || !keys_usable()) return;
+    float *turn = (float *)PTR(lp, OFF_ROTATION);
+    if (!readable(turn, 8)) return;
+    float left = F32(keys, 0x24), ahead = F32(keys, 0x28), n = root(left * left + ahead * ahead);
+    g_wish.stamp = I32(lp, OFF_TICKS);
+    g_wish.jump = (keys[0x10] & 0x80u) != 0;
+    if (!(n > 0.1f)) return;
+    float yaw = turn[1] * 0.01745329f, s = sine(yaw), c = sine(yaw + 1.57079633f);
+    g_wish.x = (c * left - s * ahead) / n;
+    g_wish.z = (s * left + c * ahead) / n;
+}
+
+static int wishing(uint8_t *lp) {
+    int age = I32(lp, OFF_TICKS) - g_wish.stamp;
+    return age >= 0 && age <= 2 && (g_wish.x != 0.0f || g_wish.z != 0.0f);
+}
+
+static void wish_stop(void *self) { (void)self; g_wish.x = g_wish.z = 0.0f; g_wish.jump = 0; }
+
+/* The player's {position, position before, velocity}, in this module's own tick; 0 when there is none. */
+static float *my_state(void *gm, uint8_t **lp) {
+    *lp = local_player();
+    if (!*lp || PTR(gm, 8) != *lp) return 0;
+    float *state = (float *)PTR(*lp, OFF_STATE);
+    return readable(state, 36) ? state : 0;
+}
+
+/* ---- Speed ---------------------------------------------------------------------------------------------------------------- */
+
+#define SP_AIR        0x60u
+#define SP_SPEED      0x64u      /* blocks per second */
+
+static void speed_tick(void *self, void *gm) {
+    uint8_t *lp;
+    float *state = my_state(gm, &lp);
+    if (!state || !wishing(lp) || has(lp, MC_IN_WATER)) return;
+    int ground = has(lp, MC_ON_GROUND);
+    if (!ground && !U8(self, SP_AIR)) return;
+    float v = F32(self, SP_SPEED) * 0.05f - (ground ? 0.1f : 0.02f);         /* the game adds this much for the keys */
+    if (v <= root(state[6] * state[6] + state[8] * state[8])) return;        /* never slower than you already are */
+    state[6] = g_wish.x * v;
+    state[8] = g_wish.z * v;
+}
+
+/* ---- LongJump ------------------------------------------------------------------------------------------------------------- */
+
+#define LJ_POWER      0x60u      /* blocks per tick */
+
+static struct { int ground; } g_long;
+
+static void longjump_stop(void *self) { wish_stop(self); g_long.ground = 0; }
+
+static void longjump_tick(void *self, void *gm) {
+    uint8_t *lp;
+    float *state = my_state(gm, &lp);
+    if (!state) return;
+    int ground = has(lp, MC_ON_GROUND), left_now = g_long.ground && !ground;
+    g_long.ground = ground;
+    if (!left_now || state[7] < 0.2f || !wishing(lp) || has(lp, MC_IN_WATER)) return;      /* a jump, not a fall */
+    state[6] = g_wish.x * F32(self, LJ_POWER);
+    state[8] = g_wish.z * F32(self, LJ_POWER);
+}
+
+/* ---- AirStrafe ------------------------------------------------------------------------------------------------------------ */
+
+#define AS_CONTROL    0x60u      /* percent */
+
+static void airstrafe_tick(void *self, void *gm) {
+    uint8_t *lp;
+    float *state = my_state(gm, &lp);
+    if (!state || !wishing(lp) || has(lp, MC_ON_GROUND) || has(lp, MC_IN_WATER)) return;
+    float v = root(state[6] * state[6] + state[8] * state[8]), k = F32(self, AS_CONTROL) * 0.01f;
+    state[6] += (g_wish.x * v - state[6]) * k;                                /* the same speed, another way */
+    state[8] += (g_wish.z * v - state[8]) * k;
+}
+
+/* ---- FastFall ------------------------------------------------------------------------------------------------------------- */
+
+#define FF_JUMPS      0x60u
+#define FF_SPEED      0x64u      /* blocks per tick */
+#define FF_DROP       0x68u      /* only when the ground is this near */
+
+static struct { int jumped; } g_fall;
+
+static void fastfall_stop(void *self) { (void)self; g_fall.jumped = 1; }
+
+static void fastfall_tick(void *self, void *gm) {
+    uint8_t *lp;
+    float *state = my_state(gm, &lp), *box;
+    Blocks b;
+    if (!state) return;
+    if (has(lp, MC_ON_GROUND)) { g_fall.jumped = 0; return; }
+    if (state[7] > 0.0f) g_fall.jumped = 1;
+    if ((g_fall.jumped && !U8(self, FF_JUMPS)) || state[7] >= 0.0f || state[7] < -F32(self, FF_SPEED) || has(lp, MC_IN_WATER)) return;
+    box = (float *)PTR(lp, OFF_BOX);
+    if (!readable(box, 24) || !blocks_open(lp, &b)) return;
+    int x = down((box[0] + box[3]) * 0.5f), y = down(box[1] + 0.01f), z = down((box[2] + box[5]) * 0.5f);
+    if (!empty_at(&b, x, y, z)) return;                                       /* on a ladder, in a web */
+    for (int i = 1; i <= (int)F32(self, FF_DROP); i++)
+        if (!empty_at(&b, x, y - i, z)) { state[7] = -F32(self, FF_SPEED); return; }
+}
+
+/* ---- Parkour -------------------------------------------------------------------------------------------------------------- */
+
+static void parkour_tick(void *self, void *gm) { (void)self, (void)gm; }
+
+/* Jumps in the last tick there is still ground below: the next step would be over the edge. */
+static void parkour_move(void *self, uint8_t *keys) {
+    wish_move(self, keys);
+    uint8_t *lp = local_player();
+    Blocks b;
+    if (!lp || !wishing(lp) || !has(lp, MC_ON_GROUND) || has(lp, MC_IN_WATER)) return;
+    float *state = (float *)PTR(lp, OFF_STATE), *box = (float *)PTR(lp, OFF_BOX);
+    if (!readable(state, 36) || !readable(box, 24)) return;
+    if (state[6] * state[6] + state[8] * state[8] < 0.0081f || !blocks_open(lp, &b)) return;     /* sneaking or stopping */
+    float dx = state[6] + g_wish.x * 0.13f, dz = state[8] + g_wish.z * 0.13f;
+    int y = down(box[1] - 0.5f);
+    for (int i = 0; i < 4; i++) {
+        int x = down(box[i & 1 ? 3 : 0] + dx + (i & 1 ? -0.001f : 0.001f)), z = down(box[i & 2 ? 5 : 2] + dz + (i & 2 ? -0.001f : 0.001f));
+        if (!empty_at(&b, x, y, z) || !empty_at(&b, x, y - 1, z)) return;     /* ground, or only a step down */
+    }
+    MOVE_JUMP(keys);
+}
+
+/* ---- FastSwim ------------------------------------------------------------------------------------------------------------- */
+
+#define FS_SPEED      0x60u      /* blocks per second */
+
+static void fastswim_tick(void *self, void *gm) {
+    uint8_t *lp;
+    float *state = my_state(gm, &lp);
+    if (!state || !has(lp, MC_IN_WATER)) return;
+    float v = F32(self, FS_SPEED) * 0.05f - 0.02f;
+    if (wishing(lp) && v > root(state[6] * state[6] + state[8] * state[8])) {
+        state[6] = g_wish.x * v;
+        state[8] = g_wish.z * v;
+    }
+    int age = I32(lp, OFF_TICKS) - g_wish.stamp;
+    if (g_wish.jump && age >= 0 && age <= 2 && state[7] < v * 0.7f) state[7] = v * 0.7f;
+}
+
+/* ---- AutoWeapon ----------------------------------------------------------------------------------------------------------- */
+
+#define AW_BACK       0x60u
+#define AW_AIM        0x61u
+
+__attribute__((section(".data"))) static struct { int ours, before; } g_weapon = {-1, -1};
+
+static void weapon_stop(void *self) { (void)self; g_weapon.ours = g_weapon.before = -1; }
+
+static void weapon_attack(void *self, uint8_t *actor) { (void)self; fight_attack(actor); }
+
+static void weapon_tick(void *self, void *gm) {
+    uint8_t *lp = local_player(), *hit;
+    Hotbar h;
+    if (!lp || PTR(gm, 8) != lp || !hotbar(lp, &h)) return;
+    fight_tick(lp);
+    int slot = I32(h.supplies, 0x10);
+    if (g_weapon.ours >= 0 && slot != g_weapon.ours) weapon_stop(self);       /* you picked another slot */
+    int fight = g_fight.target && g_fight.since_attack <= 1;
+    if (!fight && U8(self, AW_AIM) && looking_at(lp, &hit) == 1) {
+        typedef uint8_t *(*fn)(void *);
+        uint8_t *actor = CALL(fn, RVA_AIMED_AT)(PTR(lp, OFF_LEVEL));
+        fight = readable(actor, 0x2A0) && !U8(actor, OFF_REMOVED) && (U8(actor, OFF_CATEGORIES) & 3) && distance(lp, actor) < 6.0f;
+    }
+    if (!keys_usable()) return;
+    if (!fight) {
+        if (g_weapon.ours >= 0 && (!g_fight.target || g_fight.since_attack > 40)) {
+            if (U8(self, AW_BACK) && g_weapon.before >= 0) select_slot(&h, g_weapon.before);
+            weapon_stop(self);
+        }
+        return;
+    }
+    int best = slot, most = weapon_score(stack_in(&h, slot));
+    for (int s = 0; s < 9; s++) {
+        int score = s == slot ? 0 : weapon_score(stack_in(&h, s));
+        if (score > most) { most = score; best = s; }
+    }
+    if (best == slot) return;
+    if (g_weapon.before < 0) g_weapon.before = slot;
+    select_slot(&h, best);
+    g_weapon.ours = best;
+}
+
+/* ---- KeepRange ------------------------------------------------------------------------------------------------------------ */
+
+#define KR_BACK       0x60u
+#define KR_RANGE      0x64u
+
+static void fight_only(void *self, void *gm) {
+    (void)self;
+    uint8_t *lp = local_player();
+    if (lp && PTR(gm, 8) == lp) fight_tick(lp);
+}
+
+static void keeprange_attack(void *self, uint8_t *actor) { (void)self; fight_attack(actor); }
+static void keeprange_stop(void *self) { (void)self; }
+
+/* While W is held in a fight: lets go of it when close enough, and steps back when too close. */
+static void keeprange_move(void *self, uint8_t *keys) {
+    uint8_t *lp = local_player();
+    float x, z;
+    if (!lp || !g_fight.target || g_fight.since_attack > 40 || !keys_usable() || !(keys[0x11] & MOVE_FORWARD)) return;
+    float far = flat_distance(lp, g_fight.target, &x, &z), keep = F32(self, KR_RANGE);
+    if (far >= keep || far < 0.05f) return;
+    keys[0x11] &= (uint8_t)~(MOVE_FORWARD | 0x01u);
+    F32(keys, 0x28) = 0.0f;
+    float *state = (float *)PTR(lp, OFF_STATE), *box = (float *)PTR(lp, OFF_BOX);
+    if (!U8(self, KR_BACK) || far >= keep - 0.6f || !readable(box, 24)) return;
+    typedef uint8_t (*ground_fn)(void *, float, float, float);
+    if (has(lp, MC_ON_GROUND) && !CALL(ground_fn, RVA_GROUND_AHEAD)(lp, state[0] - x / far * 0.9f, box[1], state[2] - z / far * 0.9f)) return;
+    keys[0x11] |= 0x40u;
+    F32(keys, 0x28) = -1.0f;
+}
+
+/* ---- Juke ----------------------------------------------------------------------------------------------------------------- */
+
+__attribute__((section(".data"))) static struct { float side; int left; } g_juke = {1.0f, 0};
+
+static void juke_attack(void *self, uint8_t *actor) { (void)self; fight_attack(actor); }
+static void juke_stop(void *self) { (void)self; g_juke.left = 0; }
+
+static void juke_tick(void *self, void *gm) {
+    fight_only(self, gm);
+    if (g_juke.left > 0) { g_juke.left--; return; }
+    g_juke.side = -g_juke.side;
+    g_juke.left = 5 + (int)(dice() % 10u);                                    /* never the same rhythm */
+}
+
+static void juke_move(void *self, uint8_t *keys) {
+    (void)self;
+    uint8_t *lp = local_player();
+    float x, z;
+    if (!lp || !g_fight.target || g_fight.since_attack > 40 || !keys_usable() || !(keys[0x11] & MOVE_FORWARD)) return;
+    if ((keys[0x11] & 0x80u) || (keys[0x12] & 0x01u) || flat_distance(lp, g_fight.target, &x, &z) > 6.0f) return;      /* you steer */
+    float *state = (float *)PTR(lp, OFF_STATE), *turn = (float *)PTR(lp, OFF_ROTATION), *box = (float *)PTR(lp, OFF_BOX);
+    if (!readable(turn, 8) || !readable(box, 24)) return;
+    float yaw = turn[1] * 0.01745329f, s = sine(yaw), c = sine(yaw + 1.57079633f);
+    typedef uint8_t (*ground_fn)(void *, float, float, float);
+    if (has(lp, MC_ON_GROUND) && !CALL(ground_fn, RVA_GROUND_AHEAD)(lp, state[0] + c * g_juke.side * 0.9f, box[1], state[2] + s * g_juke.side * 0.9f)) {
+        g_juke.side = -g_juke.side;                                           /* a drop on that side */
+        return;
+    }
+    if (g_juke.side > 0.0f) keys[0x11] |= 0x80u;
+    else keys[0x12] |= 0x01u;
+    F32(keys, 0x24) = g_juke.side * 0.70710678f;
+    F32(keys, 0x28) = 0.70710678f;
+}
+
+/* ---- HitTimer ------------------------------------------------------------------------------------------------------------- */
+
+static struct { float ready; int show; } g_timer;
+
+static void hittimer_stop(void *self) { (void)self; g_timer.show = 0; }
+static void hittimer_attack(void *self, uint8_t *actor) { (void)self; fight_attack(actor); }
+
+static void hittimer_tick(void *self, void *gm) {
+    fight_only(self, gm);
+    g_timer.show = local_player() && g_fight.target && g_fight.since_attack <= 60;
+    if (!g_timer.show) return;
+    int left = IMMUNE_TICKS - g_fight.since_hit, hurt = I32(g_fight.target, OFF_HURT);
+    if (hurt > left && hurt <= IMMUNE_TICKS) left = hurt;                     /* someone else hit them */
+    g_timer.ready = left <= 0 ? 1.0f : 1.0f - (float)left / (float)IMMUNE_TICKS;
+}
+
+static void hittimer_draw(void *self, void *ctx) {
+    (void)self, (void)ctx;
+    float w, h;
+    if (!g_timer.show || !can_draw(&w, &h)) return;
+    float x = w * 0.5f - 18.0f, y = h * 0.5f + 9.0f;
+    draw_begin();
+    card(x, y, x + 36.0f, y + 3.0f);
+    rect(x, y, x + 36.0f * g_timer.ready, y + 3.0f, g_timer.ready >= 1.0f ? (Color){0.20f, 0.66f, 0.36f, 1.0f} : RED);
+    draw_end();
+}
+
 /* ---- adding them to the client ------------------------------------------------------------------------------ */
 
-typedef Str *(*name_fn)(void *, Str *);
-#define NAME(id, words) static Str *id(void *self, Str *out) { (void)self; make_str(out, words); return out; }
 NAME(autotool_name, "AutoTool")
 NAME(refill_name, "Refill")
 NAME(saver_name, "ToolSaver")
@@ -1423,116 +1114,22 @@ NAME(reset_name, "JumpReset")
 NAME(strafe_name, "TargetStrafe")
 NAME(crystal_name, "CrystalAura")
 NAME(target_name, "TargetHUD")
+NAME(weapon_name, "AutoWeapon")
+NAME(keeprange_name, "KeepRange")
+NAME(juke_name, "Juke")
+NAME(hittimer_name, "HitTimer")
+NAME(speed_name, "Speed")
+NAME(longjump_name, "LongJump")
+NAME(airstrafe_name, "AirStrafe")
+NAME(fastfall_name, "FastFall")
+NAME(parkour_name, "Parkour")
+NAME(fastswim_name, "FastSwim")
 
-enum { AUTOTOOL, REFILL, SAVER, INFO, ALERT, LOW, CRIT, WTAP, RESET, STRAFE, CRYSTAL, TARGET, COUNT };
-static void *g_table[COUNT][40], *g_ref_table[2];
+enum { AUTOTOOL, REFILL, SAVER, INFO, ALERT, LOW, CRIT, WTAP, RESET, STRAFE, CRYSTAL, TARGET,
+       WEAPON, KEEPRANGE, JUKE, HITTIMER, SPEED, LONGJUMP, AIRSTRAFE, FASTFALL, PARKOUR, FASTSWIM, COUNT };
 static uint8_t g_added;
+#include "yorune_adding_26_71.h"
 
-static void keep(void *self) { (void)self; }              /* the client never frees its modules while it runs */
-
-static uint32_t name_hash(const char *s) {
-    uint32_t h = 0x811C9DC5u;
-    while (*s) h = (h ^ (uint8_t)*s++) * 0x01000193u;
-    return h;
-}
-
-static void condition(uint64_t cond[8], int done) {       /* "always shown", in the form settings want */
-    typedef void *(*copy_fn)(void *, void *);
-    typedef void (*drop_fn)(void *, uint8_t);
-    if (!done) {
-        for (int i = 0; i < 8; i++) cond[i] = 0;
-        void *always = *(void **)(dll_base() + RVA_DEFAULT_COND);
-        if (always) cond[7] = (uint64_t)(*(copy_fn **)always)[0](always, cond);
-    } else if (cond[7]) {
-        void *copy = (void *)cond[7];
-        (*(drop_fn **)copy)[4](copy, copy != (void *)cond);
-    }
-}
-
-static void add_bool(uint8_t *mod, uint32_t off, const char *name, const char *tip, uint8_t value) {
-    Str a, b;
-    uint64_t cond[8];
-    make_str(&a, name);
-    make_str(&b, tip);
-    mod[off] = value;
-    condition(cond, 0);
-    typedef void (*fn)(void *, Str *, Str *, uint8_t *, uint8_t, void *);
-    CALL(fn, RVA_REG_BOOL)(mod, &a, &b, mod + off, value, cond);
-    condition(cond, 1);
-}
-
-static void add_float(uint8_t *mod, uint32_t off, const char *name, const char *tip, float value, float low, float high) {
-    Str a, b;
-    uint64_t cond[8];
-    make_str(&a, name);
-    make_str(&b, tip);
-    F32(mod, off) = value;
-    condition(cond, 0);
-    typedef void (*fn)(void *, Str *, Str *, float *, float, float, float, void *);
-    CALL(fn, RVA_REG_FLOAT)(mod, &a, &b, (float *)(mod + off), value, low, high, cond);
-    condition(cond, 1);
-}
-
-static uint8_t *add_module(uint8_t *manager, int which, int category, const char *plain, const char *tip, name_fn name, void *tick,
-                           void *stop, void *draw) {
-    uint8_t *base = dll_base();
-    typedef void *(*new_fn)(uint64_t);
-    new_fn make = CALL(new_fn, RVA_OPERATOR_NEW);
-    uint8_t *control = make(0xB0);
-    if (!control) return 0;
-    for (int i = 0; i < 0xB0; i++) ((volatile uint8_t *)control)[i] = 0;
-    void *volatile *ref = g_ref_table;
-    ref[0] = ref[1] = (void *)keep;
-    *(void **)control = g_ref_table;
-    U64(control, 8) = 0x0000006400000064ull;
-    uint8_t *mod = control + 0x10;
-
-    Str words;
-    make_str(&words, tip);
-    typedef void (*ctor_fn)(void *, int, int, Str *);
-    CALL(ctor_fn, RVA_IMODULE_CTOR)(mod, 0, category, &words);
-    void *volatile *vt = g_table[which];
-    void **plain_vt = (void **)(base + RVA_PLAIN_VTABLE);
-    for (int i = 0; i < 40; i++) vt[i] = i < 36 ? plain_vt[i] : (void *)(base + RVA_DO_NOTHING);
-    vt[0x08 / 8] = (void *)name;
-    vt[0x40 / 8] = tick;
-    vt[0x58 / 8] = vt[0x60 / 8] = stop;                    /* start and stop both begin afresh */
-    if (draw) vt[0x78 / 8] = draw;
-    *(void **)mod = g_table[which];
-
-    /* std::map<uint32_t, std::shared_ptr<IModule>>: find the place, then let the client link the node in */
-    uint32_t hash = name_hash(plain);
-    uint8_t *head = *(uint8_t **)manager, *at = PTR(head, 8), *parent = head;
-    int left = 0;
-    while (!U8(at, 0x19)) {
-        uint32_t key = U32(at, 0x20);
-        if (key == hash) return 0;
-        parent = at;
-        left = key > hash;
-        at = left ? PTR(at, 0) : PTR(at, 0x10);
-    }
-    uint8_t *node = make(0x38);
-    if (!node) return 0;
-    PTR(node, 0) = PTR(node, 8) = PTR(node, 0x10) = head;
-    *(uint16_t *)(node + 0x18) = 0;
-    U64(node, 0x20) = hash;
-    PTR(node, 0x28) = mod;
-    PTR(node, 0x30) = control;
-    struct { uint8_t *parent; uint32_t left, pad; } place = {parent, (uint32_t)left, 0};
-    typedef void *(*insert_fn)(void *, void *, void *);
-    CALL(insert_fn, RVA_RBTREE_INSERT)(manager, &place, node);
-    Shared shared = {mod, control};
-    typedef void (*second_fn)(void *, uint32_t *, Shared *);
-    CALL(second_fn, RVA_MAP2_INSERT)(manager + 0x20, &hash, &shared);
-    return mod;
-}
-
-/* what a module does when you attack something, and with the movement keys */
-static void listen(int which, void *attack, void *move) {
-    void *volatile *vt = g_table[which];
-    if (attack) vt[0x68 / 8] = attack;
-    if (move) vt[0x88 / 8] = move;
-}
 
 void extras_register(void *manager) {
     typedef void (*others_fn)(void *);
@@ -1594,4 +1191,42 @@ void extras_register(void *manager) {
     }
     if ((m = add_module(manager, TARGET, 1, "TargetHUD", "Target's health", target_name, (void *)target_tick, (void *)target_stop, (void *)target_draw)))
         listen(TARGET, (void *)target_attack, 0);
+    if ((m = add_module(manager, WEAPON, 0, "AutoWeapon", "Best weapon", weapon_name, (void *)weapon_tick, (void *)weapon_stop, 0))) {
+        listen(WEAPON, (void *)weapon_attack, 0);
+        add_bool(m, AW_BACK, "SwapBack", "Restore slot", 1);
+        add_bool(m, AW_AIM, "OnAim", "Before you hit", 0);
+    }
+    if ((m = add_module(manager, KEEPRANGE, 0, "KeepRange", "Not too close", keeprange_name, (void *)fight_only, (void *)keeprange_stop, 0))) {
+        listen(KEEPRANGE, (void *)keeprange_attack, (void *)keeprange_move);
+        add_bool(m, KR_BACK, "StepBack", "When too close", 1);
+        add_float(m, KR_RANGE, "Distance", "Blocks", 2.6f, 1.0f, 5.0f);
+    }
+    if ((m = add_module(manager, JUKE, 0, "Juke", "Hard to hit", juke_name, (void *)juke_tick, (void *)juke_stop, 0)))
+        listen(JUKE, (void *)juke_attack, (void *)juke_move);
+    if ((m = add_module(manager, HITTIMER, 1, "HitTimer", "When to hit", hittimer_name, (void *)hittimer_tick, (void *)hittimer_stop, (void *)hittimer_draw)))
+        listen(HITTIMER, (void *)hittimer_attack, 0);
+    if ((m = add_module(manager, SPEED, 2, "Speed", "Run faster", speed_name, (void *)speed_tick, (void *)wish_stop, 0))) {
+        listen(SPEED, 0, (void *)wish_move);
+        add_bool(m, SP_AIR, "InAir", "While jumping", 1);
+        add_float(m, SP_SPEED, "Speed", "Blocks a second", 8.0f, 5.0f, 30.0f);
+    }
+    if ((m = add_module(manager, LONGJUMP, 2, "LongJump", "Jump further", longjump_name, (void *)longjump_tick, (void *)longjump_stop, 0))) {
+        listen(LONGJUMP, 0, (void *)wish_move);
+        add_float(m, LJ_POWER, "Power", "Push", 0.8f, 0.3f, 3.0f);
+    }
+    if ((m = add_module(manager, AIRSTRAFE, 2, "AirStrafe", "Steer in air", airstrafe_name, (void *)airstrafe_tick, (void *)wish_stop, 0))) {
+        listen(AIRSTRAFE, 0, (void *)wish_move);
+        add_float(m, AS_CONTROL, "Control", "Percent", 100.0f, 5.0f, 100.0f);
+    }
+    if ((m = add_module(manager, FASTFALL, 2, "FastFall", "Drop quickly", fastfall_name, (void *)fastfall_tick, (void *)fastfall_stop, 0))) {
+        add_bool(m, FF_JUMPS, "Jumps", "After jumps too", 0);
+        add_float(m, FF_SPEED, "Speed", "Blocks a tick", 1.0f, 0.2f, 3.0f);
+        add_float(m, FF_DROP, "MaxDrop", "Blocks", 4.0f, 1.0f, 30.0f);
+    }
+    if ((m = add_module(manager, PARKOUR, 2, "Parkour", "Jump at edges", parkour_name, (void *)parkour_tick, (void *)wish_stop, 0)))
+        listen(PARKOUR, 0, (void *)parkour_move);
+    if ((m = add_module(manager, FASTSWIM, 2, "FastSwim", "Swim faster", fastswim_name, (void *)fastswim_tick, (void *)wish_stop, 0))) {
+        listen(FASTSWIM, 0, (void *)wish_move);
+        add_float(m, FS_SPEED, "Speed", "Blocks a second", 7.0f, 2.0f, 20.0f);
+    }
 }

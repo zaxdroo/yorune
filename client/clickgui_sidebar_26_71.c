@@ -79,6 +79,24 @@
 #define OFF_GD_WIN_SIZE_REAL    0x40u
 #define OFF_GD_WIN_SIZE         0x50u
 
+/* Items tab: the client's own helpers around the game's items */
+#define RVA_IAT_BADREADPTR      0x33A0F8u
+#define RVA_STACK_CTOR          0x03C330u   /* ItemStack() */
+#define RVA_STACK_ASSIGN        0x03C190u   /* ItemStackBase::operator= */
+#define RVA_STACK_DTOR          0x0412C0u
+#define RVA_ACTION_CTOR         0x040B80u   /* (action, slot, before, after, source) */
+#define RVA_ACTION_ADD          0x0410E0u   /* (manager, action, 0) */
+#define RVA_ACTION_DTOR         0x0411B0u
+#define RVA_GET_SUPPLIES        0x07A7D0u
+#define RVA_GET_TRANSACTIONS    0x07A7E0u
+#define OFF_MG_SERVER_INST      0x16B8u     /* set while this computer runs the world */
+#define OFF_PLAYER_CREATIVE     0x640u      /* std::vector<ItemInstance>: the creative inventory, in its order */
+/* and the game's */
+#define IM_MC_ICON              0xE662270u  /* draws an item in the menu: (ui, client, stack, x, y, scale, layer) */
+#define IM_MC_NAME              0x3279210u  /* std::string name(stack), in the game's language */
+#define IM_MC_SAVE_ENCHANTS     0x32789F0u  /* (stack, list) */
+#define IM_MC_MAX_STACK         0x325FAF0u
+
 #define PRIM_TRIANGLES          2u
 
 /* SettingEntry ValueType values */
@@ -97,8 +115,9 @@
 #define TAB_CLIENT              6
 #define TAB_ENABLED             7
 #define TAB_FAVORITES           8
-#define TAB_CUSTOMIZE           9
-#define TAB_COUNT               10
+#define TAB_ITEMS               9
+#define TAB_CUSTOMIZE           10
+#define TAB_COUNT               11
 
 /* Config enums */
 #define UI_STYLE_CLASSIC        0
@@ -168,6 +187,11 @@ void cgui_before_screen(void *scene);
 void cgui_after_screen(void *scene, void *ctx);
 uint8_t cgui_on_nineslice(void *ctx, void **tex, float *info);
 uint8_t cgui_should_block_mouse(int button);
+void cgui_items_tick(void *self, void *game_mode);
+void *cgui_items_view(int what);
+void *adopt_storage(uint8_t *storage, int which);
+void found_storage_1(void);
+void found_storage_2(void);
 
 __attribute__((naked, section(".entry")))
 void cgui_entry_table(void) {
@@ -206,6 +230,14 @@ void cgui_entry_table(void) {
         "jmp cgui_on_nineslice\n"      /* +0x78 (tests only) */
         ".align 8\n"
         "jmp cgui_should_block_mouse\n" /* +0x80 */
+        ".align 8\n"
+        "jmp cgui_items_tick\n"       /* +0x88 */
+        ".align 8\n"
+        "jmp cgui_items_view\n"       /* +0x90 (tests only) */
+        ".align 8\n"
+        "jmp found_storage_1\n"       /* +0x98 */
+        ".align 8\n"
+        "jmp found_storage_2\n"       /* +0xA0 */
         ".align 8\n"
         :::
     );
@@ -295,6 +327,7 @@ typedef struct {
 #define DRAG_CFG_DIM       17
 #define DRAG_CFG_SB_W      18
 #define DRAG_CFG_SCALE     19
+#define DRAG_ITEM_COUNT    20
 
 typedef void *(*get_mod_w_fn)(const uint16_t *);
 typedef void *(*get_proc_fn)(void *, const char *);
@@ -434,6 +467,7 @@ static const char g_tab_names[TAB_COUNT][12] = {
     "Client",
     "Enabled",
     "Favorites",
+    "Items",
     "Customize"
 };
 
@@ -1641,6 +1675,11 @@ static void dr_tab_icon(int tab, float cx, float cy, float r, color4 c) {
         case TAB_FAVORITES:
             dr_star_icon(cx, cy, r * 0.92f, 1, c);
             break;
+        case TAB_ITEMS: /* Chest */
+            dr_rect_outline(cx - r * 0.85f, cy - r * 0.65f, cx + r * 0.85f, cy + r * 0.72f, 0.95f, c);
+            dr_line(cx - r * 0.85f, cy - r * 0.08f, cx + r * 0.85f, cy - r * 0.08f, 0.9f, c);
+            dr_rect(cx - r * 0.20f, cy - r * 0.28f, cx + r * 0.20f, cy + r * 0.24f, c);
+            break;
         case TAB_CUSTOMIZE:
             dr_line(cx - r * 0.80f, cy - r * 0.50f, cx + r * 0.80f, cy - r * 0.50f, 0.95f, c);
             dr_line(cx - r * 0.80f, cy + r * 0.02f, cx + r * 0.80f, cy + r * 0.02f, 0.95f, c);
@@ -2562,6 +2601,16 @@ static void render_customize_tab(float x, float y, float w, float h, float tsz, 
     }
 }
 
+static int32_t parse_int(const char *s);
+#include "itemmenu_26_71.h"
+#include "reload_26_71.h"
+
+/* tests: what the tab holds, or draw it */
+void *cgui_items_view(int what) {
+    if (what) render_items_tab(100.0f, 40.0f, 370.0f, 240.0f, 0.86f, 1.0f);
+    return &g_items;
+}
+
 static uint8_t  g_tm_open;          /* 1 = full Yorune menu open on top of the main menu */
 static int64_t  g_title_seen_ms;    /* timestamp of the last start_screen draw (survives toast_screen) */
 
@@ -2635,6 +2684,7 @@ static void render_sidebar_ui(uint8_t *base) {
         if (on) tab_counts[TAB_ENABLED]++;
         if (fav_has(g_ui.mods[i].hash)) tab_counts[TAB_FAVORITES]++;
     }
+    tab_counts[TAB_ITEMS] = g_items.total;
 
     float wx = g_cfg.win_x, wy = g_cfg.win_y, ww = g_cfg.win_w, wh = g_cfg.win_h;
     float sb_w = f_clamp(g_cfg.sidebar_width, 88.0f, f_min(144.0f, ww * 0.34f));
@@ -2725,7 +2775,7 @@ static void render_sidebar_ui(uint8_t *base) {
 
     /* Sidebar tabs */
     {
-        float tab_h = f_clamp((body_h + ftr_h - 30.0f) / 10.6f, 16.0f, 22.0f);
+        float tab_h = f_clamp((body_h + ftr_h - 30.0f) / 11.7f, 15.0f, 22.0f);
         float ty = wy + hdr_h + 6.0f;
         float tx = sb_x + 6.0f;
         float tw = sb_w - 12.0f;
@@ -2812,6 +2862,8 @@ static void render_sidebar_ui(uint8_t *base) {
             if (hov && g_ui.click_l && g_ui.drag_kind == DRAG_NONE) {
                 g_ui.click_l = 0;
                 if (g_ui.active_tab != t) {
+                    if (t == TAB_ITEMS || g_ui.active_tab == TAB_ITEMS) { g_ui.search[0] = '\0'; g_ui.search_len = 0; }
+                    g_items.typing = 0;
                     g_ui.active_tab = (uint8_t)t;
                     g_ui.scroll_target = 0.0f;
                     g_ui.scroll_cur = 0.0f;
@@ -2823,6 +2875,8 @@ static void render_sidebar_ui(uint8_t *base) {
     /* Main Content Area (clipped strictly inside [body_y+2, body_y+body_h-2]) */
     if (g_ui.active_tab == TAB_CUSTOMIZE) {
         render_customize_tab(main_x, body_y, main_w, body_h, tsz, alpha);
+    } else if (g_ui.active_tab == TAB_ITEMS) {
+        render_items_tab(main_x, body_y, main_w, body_h, tsz, alpha);
     } else {
         int vis_idx[MAX_MODS];
         int vis_count = 0;
@@ -3205,7 +3259,7 @@ static void render_sidebar_ui(uint8_t *base) {
         }
 
         float act_x = cl_x;
-        if (g_ui.active_tab != TAB_CUSTOMIZE && g_ui.active_tab != TAB_ENABLED) {
+        if (g_ui.active_tab != TAB_CUSTOMIZE && g_ui.active_tab != TAB_ENABLED && g_ui.active_tab != TAB_ITEMS) {
             float act_w = f_max(36.0f, dr_text_w(tr("Active"), cl_sz) + 12.0f);
             act_x = cl_x - act_w - 4.0f;
             if (draw_button_ex(act_x, cl_y, act_w, 15.0f, "Active", g_ui.active_only, 1, cl_sz, wy, wy + hdr_h, alpha)) {
@@ -3273,7 +3327,8 @@ static void render_sidebar_ui(uint8_t *base) {
         const char *status = (g_ui.save_toast_t > 0.0f) ? g_ui.save_toast :
                              (g_ui.binding_mod ? "Press any key to bind (ESC cancel, BS/DEL clear)" :
                              (g_ui.hover_tooltip ? g_ui.hover_tooltip :
-                              "LMB Toggle  |  RMB Settings  |  MMB Bind  |  Ctrl+F Search"));
+                             (g_ui.active_tab == TAB_ITEMS ? "LMB Pick  |  RMB Take  |  Ctrl+F Search" :
+                              "LMB Toggle  |  RMB Settings  |  MMB Bind  |  Ctrl+F Search")));
         status = tr(status);
         dr_text_clipped(main_x + 9.0f, fy + (ftr_h - dr_font_h(f_tsz)) * 0.5f - 0.1f, main_w - 28.0f, status,
                         c_alpha((g_ui.save_toast_t > 0.0f || g_ui.binding_mod) ? g_ui.c_accent2 : g_ui.c_text_muted, alpha),
@@ -3624,6 +3679,7 @@ void cgui_render_dispatch(void) {
         g_ui.search_focused = 0;
         g_ui.drag_kind = DRAG_NONE;
         g_ui.click_l = 0; g_ui.click_r = 0; g_ui.click_m = 0; g_ui.wheel_delta = 0;
+        g_items.typing = 0; g_items.wanted = IM_IDLE;
     }
 
     render_sidebar_ui(base);
@@ -4356,9 +4412,10 @@ uint8_t cgui_keyhook_keydown(int vk, uint8_t *cancel) {
         }
         if (vk == 'F' && g_ui.fn_get_key_state && (g_ui.fn_get_key_state(0x11) & (int16_t)0x8000)) {
             if (g_ui.active_tab == TAB_CUSTOMIZE) g_ui.active_tab = TAB_COMBAT;
-            g_ui.search_focused = 1; g_ui.binding_mod = (void *)0;
+            g_ui.search_focused = 1; g_ui.binding_mod = (void *)0; g_items.typing = 0;
             g_ui.swallow_key = 1; if (cancel) *cancel = 1; return 1;
         }
+        if (g_ui.active_tab == TAB_ITEMS && im_key(vk)) { g_ui.swallow_key = 1; if (cancel) *cancel = 1; return 1; }
         if (g_ui.binding_mod != (void *)0) {
             if (vk == 0x1B) g_ui.binding_mod = (void *)0;
             else if (vk == 0x08 || vk == 0x2E) { mod_set_keybind(g_ui.binding_mod, 0); g_ui.binding_mod = (void *)0; }

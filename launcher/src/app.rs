@@ -24,9 +24,11 @@ use std::time::{Duration, Instant};
 
 mod modules_page;
 mod logs_page;
+mod news_page;
 mod sidebar;
 use logs_page::LogsPage;
 use modules_page::ModulesPage;
+use news_page::NewsDesk;
 use sidebar::{Posing, SIDE_W};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -39,6 +41,8 @@ enum Tab {
     Updates,
     Settings,
     Credits,
+    /// Not in the list of tabs: the headline at the top right opens it.
+    News,
 }
 
 enum WorkerMsg {
@@ -425,6 +429,7 @@ pub struct LauncherApp {
     update: Option<Update>,
     newer: Newer,
     modules_page: ModulesPage,
+    news: NewsDesk,
     /// where she stands, by place
     poses: HashMap<&'static str, Posing>,
     /// when the open page was opened
@@ -518,6 +523,7 @@ impl LauncherApp {
             update: None,
             newer: Newer::new(),
             modules_page: ModulesPage::new(),
+            news: NewsDesk::new(),
             poses: HashMap::new(),
             tab_since: Instant::now(),
             last_touch: Instant::now(),
@@ -1024,7 +1030,29 @@ fn short_version(v: &str) -> String {
     yorune_porter::build::shown_version(v).map_or_else(|| v.to_owned(), |(major, minor)| format!("{major}.{minor}"))
 }
 
+/// The picture frame of the news test, for its made-up mouse.
+#[cfg(feature = "shots")]
+static NEWS_FRAME: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 impl eframe::App for LauncherApp {
+    /// Test only: a real click on the headline, and one on the newest story.
+    #[cfg(feature = "shots")]
+    fn raw_input_hook(&mut self, _ctx: &egui::Context, raw: &mut egui::RawInput) {
+        let frame = NEWS_FRAME.load(Ordering::Relaxed);
+        let at = match frame / 45 {
+            1 => Pos2::new(960.0, 24.0),
+            3 => Pos2::new(700.0, 260.0),
+            _ => return,
+        };
+        let press = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+        match frame % 45 {
+            10 => raw.events.push(egui::Event::PointerMoved(at)),
+            13 => raw.events.push(press(true)),
+            15 => raw.events.push(press(false)),
+            _ => {}
+        }
+    }
+
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         // the last change may be a quarter of a second old
         if let Some(m) = self.modules_page.modules.as_mut().filter(|m| m.waiting()) {
@@ -1040,6 +1068,7 @@ impl eframe::App for LauncherApp {
         self.look_for_newer(ctx);
         self.poll_runtime();
         self.tick_modules();
+        self.news.tick(ctx, self.cfg.news && self.cfg.welcomed);
         #[cfg(feature = "shots")]
         self.take_shots(ctx);
 
@@ -1088,7 +1117,9 @@ impl eframe::App for LauncherApp {
                     if ui.interact(full, ui.id().with("drag"), Sense::click_and_drag()).drag_started() {
                         ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
                     }
-                    self.window_buttons(ui, ctx, &pal, full, full.center().y + 2.0);
+                    let cy = full.center().y + 2.0;
+                    self.render_headline(ui, &pal, Rect::from_min_max(Pos2::new(full.left() + 26.0, cy - 16.0), Pos2::new(full.right() - 106.0, cy + 16.0)));
+                    self.window_buttons(ui, ctx, &pal, full, cy);
                 });
         } else {
             egui::TopBottomPanel::top("nav")
@@ -1128,6 +1159,7 @@ impl eframe::App for LauncherApp {
                 Tab::Builds => self.render_builds_tab(&mut page, &pal),
                 Tab::Theme => self.render_theme_tab(&mut page, &pal),
                 Tab::Logs => self.render_logs_tab(&mut page, &pal),
+                Tab::News => self.render_news_tab(&mut page, &pal),
                 _ => self.render_settings_tab(&mut page, &pal),
             }
         });
@@ -1213,6 +1245,7 @@ impl LauncherApp {
             x += w + 4.0;
         }
 
+        self.render_headline(ui, pal, Rect::from_min_max(Pos2::new(x + 10.0, cy - 19.0), Pos2::new(full.right() - 106.0, cy + 19.0)));
         self.window_buttons(ui, ctx, pal, full, cy);
     }
 
@@ -2907,6 +2940,13 @@ impl LauncherApp {
             });
 
             ui.add_space(10.0);
+            section_label(ui, pal, "NEWS");
+            ui.add_space(2.0);
+            row(ui, "Minecraft news", "Headlines at the top right, from Mojang's own launcher", &mut |ui| {
+                save |= toggle(ui, pal, &mut cfg.news);
+            });
+
+            ui.add_space(10.0);
             section_label(ui, pal, "LAUNCHING");
             ui.add_space(2.0);
             row(ui, "Launch by itself", "Starts Minecraft and loads Yorune when versions match", &mut |ui| {
@@ -3106,6 +3146,39 @@ impl LauncherApp {
         });
     }
 
+    /// The headline, the page, both kinds of story, a dark theme, another language, tabs on top, and the switch.
+    fn news_shots(&mut self, ctx: &egui::Context, mut frame: u64, each: u64) {
+        static FROM: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        self.cfg.welcomed = true;
+        self.cfg.check_updates = false;
+        if !self.news_ready() && self.opened.elapsed().as_secs() < 30 {
+            FROM.store(frame + 1, Ordering::Relaxed);
+            ctx.request_repaint_after(Duration::from_millis(30));
+            return;
+        }
+        frame -= FROM.load(Ordering::Relaxed).min(frame);
+        NEWS_FRAME.store(frame, Ordering::Relaxed);
+        let step = (frame / each) as usize;
+        if step >= 12 {
+            eframe::App::on_exit(self, None);
+            std::process::exit(0);
+        }
+        use crate::news::Kind;
+        if frame % each == 0 {
+            self.cfg.launcher_theme = if step == 6 || step == 7 { 6 } else { 0 };
+            self.cfg.language = [0, 0, 0, 0, 0, 0, 0, 4, 5, 0, 0, 7][step];
+            self.cfg.layout = matches!(step, 8 | 9) as u8;
+            lang::set(self.cfg.language);
+            theme::install_fonts(ctx);
+            self.tab = if matches!(step, 0 | 8 | 9) { Tab::Launch } else if step == 5 { Tab::Modules } else { Tab::Launch };
+            if !matches!(step, 0 | 1 | 5 | 8 | 9) {
+                self.open_news();
+            }
+            self.news_for_pictures([0, 0, 1, 0, 0, 0, 0, 2, 0, 0, 0, 0][step], match step { 7 => Some(Kind::News), 4 | 10 => Some(Kind::Update), _ => None });
+        }
+        self.shoot(ctx, frame, each, step >= 8);
+    }
+
     fn take_shots(&mut self, ctx: &egui::Context) {
         const EACH: u64 = 45;
         let mut frame = ctx.cumulative_pass_nr();
@@ -3128,6 +3201,9 @@ impl LauncherApp {
         }
         let step = (frame / EACH) as usize;
         let small = step >= 8;
+        if std::env::var_os("YORUNE_SHOTS_NEWS").is_some() {
+            return self.news_shots(ctx, frame, EACH);
+        }
         if std::env::var_os("YORUNE_SHOTS_PAGES").is_some() {
             if step >= 14 {
                 std::process::exit(0);
@@ -3216,11 +3292,16 @@ impl LauncherApp {
         self.cfg.welcomed = step % 8 != 0;
         self.dll_loaded = step % 8 == 2;
         }
-        if frame % EACH == 1 {
+        self.shoot(ctx, frame, EACH, small);
+    }
+
+    fn shoot(&mut self, ctx: &egui::Context, frame: u64, each: u64, small: bool) {
+        let step = (frame / each) as usize;
+        if frame % each == 1 {
             let s = if small { Vec2::new(1000.0, 620.0) } else { Vec2::new(1160.0, 700.0) };
             ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(s));
         }
-        if frame % EACH == EACH - 6 {
+        if frame % each == each - 6 {
             ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(step)));
         }
         let shots: Vec<_> = ctx.input(|i| {

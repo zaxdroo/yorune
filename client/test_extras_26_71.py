@@ -18,10 +18,11 @@ import check_modules_26_71 as check
 import test_fix_26_71 as fix
 from test_fix_26_71 import BASE, GAME, World, check_that
 
-EXTRAS = BASE + 0x451000
+EXTRAS = BASE + 0x45C000
 check.Dll = functools.lru_cache(None)(check.Dll)          # every scene uses the same file: read it once
 NAMES = ["AutoTool", "Refill", "ToolSaver", "BlockInfo", "PlayerAlert", "LowHealth",
-         "Criticals", "WTap", "JumpReset", "TargetStrafe", "CrystalAura", "TargetHUD"]
+         "Criticals", "WTap", "JumpReset", "TargetStrafe", "CrystalAura", "TargetHUD",
+         "AutoWeapon", "KeepRange", "Juke", "HitTimer", "Speed", "LongJump", "AirStrafe", "FastFall", "Parkour", "FastSwim"]
 TICK, ENABLE, DISABLE, ATTACK, DRAW, MOVE = 0x40, 0x58, 0x60, 0x68, 0x78, 0x88
 OWNERS, TYPES, GROUND, WATER, BLOCKS = 0x85B93800, 0x4F6BA419, 0xC29078A0, 0x78E89F39, 0xA2E26A5A
 
@@ -327,14 +328,14 @@ class Play(World):
 def registering():
     print("Registering")
     w = Play()
-    check_that("all twelve are added", sorted(w.mods) == sorted(NAMES))
+    check_that(f"all {len(NAMES)} are added", sorted(w.mods) == sorted(NAMES))
     keys = [n["key"] for n in w.nodes]
     old = {h for h in w.dll.hashes}
-    check_that("none takes another module's place", len(set(keys)) == 12 and not old & set(keys))
+    check_that("none takes another module's place", len(set(keys)) == len(NAMES) and not old & set(keys))
     check_that("every setting name and tip is short enough", w.settings and all(len(a) < 16 and len(b) < 16 for a, b in w.settings))
     for name in NAMES:
         table = w.u(w.mods[name])
-        inside = all(BASE <= w.u(table + 8 * i) < BASE + 0x468000 for i in range(40))
+        inside = all(BASE <= w.u(table + 8 * i) < BASE + 0x480000 for i in range(40))
         check_that(f"{name}: every function it answers exists", inside)
     for name in NAMES:                                                     # nothing around at all: must stay calm
         w.run(name), w.run(name, DRAW), w.run(name, ENABLE), w.run(name, DISABLE)
@@ -342,6 +343,27 @@ def registering():
     w.q(BASE + 0x3BA1D8, 0)
     for name in NAMES:
         w.run(name), w.run(name, DRAW)
+    check_that("nothing happens outside a world", not w.packets and not w.popups and not w.drawn)
+
+
+def bots():
+    """The other block of modules, as it is in the client file: XrayBot and BaseFinder. How they play is tried in test_bots_26_71.py."""
+    print("XrayBot and BaseFinder")
+    global EXTRAS
+    own = EXTRAS; EXTRAS = BASE + 0x468000
+    try: w = Play()
+    finally: EXTRAS = own
+    both = ["XrayBot", "BaseFinder"]
+    check_that("they are added next to all the others", sorted(w.mods) == sorted(NAMES + both))
+    keys = [n["key"] for n in w.nodes]
+    check_that("none takes another module's place", len(set(keys)) == len(keys) and not set(w.dll.hashes) & set(keys))
+    check_that("every setting name and tip is short enough", all(len(a) < 16 and len(b) < 16 for a, b in w.settings))
+    for name in both:
+        table = w.u(w.mods[name])
+        check_that(f"{name}: every function it answers exists", all(BASE <= w.u(table + 8 * i) < BASE + 0x480000 for i in range(40)))
+    for name in both: w.run(name, DISABLE)
+    w.q(BASE + 0x3BA1D8, 0)
+    for name in both: w.run(name), w.run(name, DRAW), w.run(name, 0x80), w.run(name, ENABLE), w.run(name, DISABLE)
     check_that("nothing happens outside a world", not w.packets and not w.popups and not w.drawn)
 
 
@@ -743,8 +765,237 @@ def targethud():
     check_that("goes away when they leave", not w.drawn)
 
 
-PARTS = (registering, autotool, refill, toolsaver, blockinfo, playeralert, lowhealth,
-         criticals, wtap, jumpreset, targetstrafe, crystalaura, targethud)
+def vel(w, *v):
+    at = w.u(w.lp + 0x248) + 24
+    if v: w.put_floats(at, list(v))
+    return w.floats(at, 3)
+
+
+def flat(v): return (v[0] ** 2 + v[2] ** 2) ** 0.5
+
+
+def autoweapon():
+    print("AutoWeapon")
+    def ready():
+        w = Play()
+        damage = {}
+        def weapon(name, hits):
+            stack, item = w.item(name)
+            table = w.alloc(0x400)
+            w.q(item, table), w.q(table + 0x120, GAME + 0x9500)
+            damage[item] = hits
+            return stack
+        w.stub(GAME + 0x9500, lambda: damage.get(w.reg(UC_X86_REG_RCX), 0))
+        w.slots[0], w.slots[2], w.slots[4], w.slots[6] = weapon("bread", 0), weapon("iron_sword", 6), weapon("diamond_axe", 7), weapon("diamond_sword", 7)
+        return w, w.someone(0.5, 3.0)
+    w, foe = ready()
+    w.tick("AutoWeapon", times=3)
+    check_that("leaves your hand alone when nobody fights", w.slot == 0 and not w.packets)
+    w.attack(foe, "AutoWeapon"), w.tick("AutoWeapon")
+    check_that("your click takes out the best one: the sword wins a tie", w.slot == 6 and w.packets == [6])
+    w.tick("AutoWeapon", times=5), w.attack(foe, "AutoWeapon"), w.tick("AutoWeapon", times=5)
+    check_that("and leaves it there", w.packets == [6])
+    w.tick("AutoWeapon", times=45)
+    check_that("puts back what you held after the fight", w.slot == 0 and w.packets == [6, 0])
+    w.attack(foe, "AutoWeapon"), w.tick("AutoWeapon")
+    w.slot = 3
+    w.tick("AutoWeapon", times=60)
+    check_that("your own choice wins", w.slot == 3)
+    w, foe = ready()
+    w.mu.mem_write(w.mods["AutoWeapon"] + 0x60, b"\0")
+    w.attack(foe, "AutoWeapon"), w.tick("AutoWeapon", times=60)
+    check_that("SwapBack off: stays", w.slot == 6)
+    w, foe = ready()
+    w.look(1), w.stub(BASE + 0x03C520, lambda: foe)
+    w.tick("AutoWeapon")
+    check_that("aiming alone does nothing", w.slot == 0)
+    w.mu.mem_write(w.mods["AutoWeapon"] + 0x61, b"\1")
+    w.tick("AutoWeapon")
+    check_that("OnAim: aiming is enough", w.slot == 6)
+    w, foe = ready()
+    w.keys(0), w.attack(foe, "AutoWeapon"), w.tick("AutoWeapon")
+    check_that("not in a menu", w.slot == 0)
+
+
+def keeprange():
+    print("KeepRange")
+    w = Play()
+    foe = w.someone(0.5, 2.5)                                                 # two blocks away, the limit is 2.6
+    w.tick("KeepRange")
+    check_that("walks normally before a fight", w.pressed("KeepRange")["w"])
+    w.attack(foe, "KeepRange"), w.tick("KeepRange")
+    k = w.pressed("KeepRange")
+    check_that("lets go of W when close", not k["w"] and not k["sprint"] and k["ahead"] == 0 or k["s"])
+    place = lambda away: w.put_floats(w.u(foe + 0x248), [0.5, 65.62, 0.5 + away])
+    place(1.0); k = w.pressed("KeepRange")
+    check_that("steps back when too close", k["s"] and k["ahead"] == -1 and not k["w"])
+    w.edge = lambda x, z: z > 0.0
+    k = w.pressed("KeepRange")
+    check_that("but not over an edge", not k["s"] and not k["w"])
+    place(3.5)
+    check_that("walks up when far", w.pressed("KeepRange")["w"])
+    check_that("without W it does nothing", not any(w.pressed("KeepRange", forward=False)[x] for x in "wasd"))
+    place(1.0), w.tick("KeepRange", times=60)
+    check_that("over when the fight is", w.pressed("KeepRange")["w"])
+
+
+def juke():
+    print("Juke")
+    w = Play()
+    foe = w.someone(0.5, 3.0)
+    w.tick("Juke", times=3)
+    check_that("walks straight without a target", not w.pressed("Juke")["a"] and not w.pressed("Juke")["d"])
+    seen, runs = "", []
+    for t in range(200):
+        if t % 10 == 0: w.attack(foe, "Juke")
+        w.tick("Juke")
+        k = w.pressed("Juke")
+        seen += "a" if k["a"] else "d" if k["d"] else "-"
+        if not k["w"] or abs(k["side"] ** 2 + k["ahead"] ** 2 - 1) > 0.01: seen += "!"
+    runs = [len(r) for r in seen.replace("ad", "a d").replace("da", "d a").split(" ")]
+    check_that(f"left and right in uneven turns, still forward: {runs[1:9]}", "-" not in seen and "!" not in seen and len(set(runs[1:-1])) > 3 and max(runs) <= 16)
+    w.mu.mem_write(w.move, bytes(0x64)), w.mu.mem_write(w.move + 0x11, b"\xa1"), w.put_floats(w.move + 0x24, [0.7, 0.7])
+    at = w.mods["Juke"]; w.call(w.u(w.u(at) + MOVE), at, w.move)
+    check_that("your own A or D wins", bytes(w.mu.mem_read(w.move + 0x11, 2)) == b"\xa1\0" and abs(w.floats(w.move + 0x24, 1)[0] - 0.7) < 1e-6)
+    w.edge = lambda x, z: x > 0.4                                              # looking south, right is where x gets smaller
+    bad = 0
+    for t in range(60):
+        if t % 10 == 0: w.attack(foe, "Juke")
+        w.tick("Juke"); bad += w.pressed("Juke")["d"]
+    check_that("never towards a drop", bad == 0)
+
+
+def hittimer():
+    print("HitTimer")
+    w = Play()
+    foe = w.someone(0.5, 3.0)
+    w.tick("HitTimer"), w.run("HitTimer", DRAW)
+    check_that("nothing without a fight", w.shapes == 0)
+    fill = []
+    s = w.stubs[BASE + 0x2E890]
+    xs = []
+    w.stubs[BASE + 0x2E890] = lambda: (xs.append(struct.unpack("<f", struct.pack("<I", w.reg(UC_X86_REG_XMM1) & 0xFFFFFFFF))[0]), 0)[1]
+    w.attack(foe, "HitTimer")
+    for _ in range(12):
+        w.tick("HitTimer"); xs.clear(); w.run("HitTimer", DRAW); fill.append(round(max(xs[12:]) - 302.0) if xs[12:] else 0)
+    check_that(f"fills up until they can be hurt again: {fill}", fill == sorted(fill) and fill[0] < 6 and fill[9] == 36 and fill[8] < 36)
+    w.mu.mem_write(foe + 0x1C4, struct.pack("<i", 5))
+    w.tick("HitTimer"); xs.clear(); w.run("HitTimer", DRAW)
+    check_that("counts hits by others", round(max(xs[12:]) - 302.0) == 18)
+    w.tick("HitTimer", times=70); xs.clear(); w.run("HitTimer", DRAW)
+    check_that("gone after the fight", not xs)
+
+
+def speed():
+    print("Speed")
+    for yaw, way in ((0.0, (0, 1)), (90.0, (-1, 0)), (180.0, (0, -1))):
+        w = Play()
+        w.put_floats(w.u(w.lp + 0x258), [0.0, yaw])
+        w.pressed("Speed"), vel(w, 0.0, 0.0, 0.15), w.tick("Speed")
+        v = vel(w)
+        check_that(f"looking {yaw:.0f}: runs that way", abs(v[0] - 0.3 * way[0]) < 0.003 and abs(v[2] - 0.3 * way[1]) < 0.003 and v[1] == 0)
+    vel(w, 0.0, 0.1, 0.0), w.leave(GROUND, w.lp), w.pressed("Speed"), w.tick("Speed")
+    check_that("in the air too, without touching the height", abs(flat(vel(w)) - 0.38) < 0.003 and abs(vel(w)[1] - 0.1) < 1e-6)
+    w.mu.mem_write(w.mods["Speed"] + 0x60, b"\0"), vel(w, 0.0, 0.1, 0.1), w.pressed("Speed"), w.tick("Speed")
+    check_that("InAir off: only on the ground", abs(flat(vel(w)) - 0.1) < 1e-6)
+    w = Play()
+    vel(w, 0.0, 0.0, 0.9), w.pressed("Speed"), w.tick("Speed")
+    check_that("never slows you down", abs(flat(vel(w)) - 0.9) < 1e-6)
+    vel(w, 0.0, 0.0, 0.1), w.pressed("Speed", forward=False), w.tick("Speed")
+    check_that("stands still without keys", abs(flat(vel(w)) - 0.1) < 1e-6)
+    w.pressed("Speed"), w.tick("Speed", times=6), vel(w, 0.0, 0.0, 0.1), w.tick("Speed")
+    check_that("old keys are forgotten", abs(flat(vel(w)) - 0.1) < 1e-6)
+    w.join(WATER, w.lp), w.pressed("Speed"), w.tick("Speed")
+    check_that("not in water", abs(flat(vel(w)) - 0.1) < 1e-6)
+
+
+def longjump():
+    print("LongJump")
+    w = Play()
+    w.pressed("LongJump"), vel(w, 0.0, 0.0, 0.15), w.tick("LongJump", times=2)
+    check_that("nothing while walking", abs(flat(vel(w)) - 0.15) < 1e-6)
+    w.leave(GROUND, w.lp), vel(w, 0.0, 0.33, 0.25), w.pressed("LongJump"), w.tick("LongJump")
+    check_that("a jump is pushed on", abs(vel(w)[2] - 0.8) < 0.01 and abs(vel(w)[1] - 0.33) < 1e-6)
+    vel(w, 0.0, 0.25, 0.7), w.pressed("LongJump"), w.tick("LongJump")
+    check_that("once per jump", abs(vel(w)[2] - 0.7) < 1e-6)
+    w.join(GROUND, w.lp), w.tick("LongJump"), w.leave(GROUND, w.lp), vel(w, 0.0, -0.08, 0.2), w.pressed("LongJump"), w.tick("LongJump")
+    check_that("walking off an edge is not a jump", abs(vel(w)[2] - 0.2) < 1e-6)
+
+
+def airstrafe():
+    print("AirStrafe")
+    w = Play()
+    vel(w, 0.3, 0.1, 0.0), w.pressed("AirStrafe"), w.tick("AirStrafe")
+    check_that("the ground is left alone", abs(vel(w)[0] - 0.3) < 1e-6)
+    w.leave(GROUND, w.lp), w.pressed("AirStrafe"), w.tick("AirStrafe")
+    v = vel(w)
+    check_that("turns in the air at the same speed", abs(v[0]) < 0.002 and abs(v[2] - 0.3) < 0.002 and abs(v[1] - 0.1) < 1e-6)
+    w.put_floats(w.mods["AirStrafe"] + 0x60, [50.0]), vel(w, 0.3, 0.1, 0.0), w.pressed("AirStrafe"), w.tick("AirStrafe")
+    check_that("Control 50: half way", abs(vel(w)[0] - 0.15) < 0.002 and abs(vel(w)[2] - 0.15) < 0.002)
+
+
+def fastfall():
+    print("FastFall")
+    def world(blocks):
+        w = Play(blocks)
+        w.tick("FastFall"), w.leave(GROUND, w.lp)
+        return w
+    w = world({(0, 61, 0): "stone"})
+    vel(w, 0.1, -0.08, 0.0), w.tick("FastFall")
+    check_that("drops off a ledge at once", vel(w)[1] == -1.0 and abs(vel(w)[0] - 0.1) < 1e-6)
+    w = world({(0, 50, 0): "stone"})
+    vel(w, 0.1, -0.08, 0.0), w.tick("FastFall")
+    check_that("not into the deep", abs(vel(w)[1] + 0.08) < 1e-6)
+    w = world({(0, 62, 0): "stone"})
+    vel(w, 0.0, 0.3, 0.0), w.tick("FastFall"), vel(w, 0.0, -0.1, 0.0), w.tick("FastFall")
+    check_that("a jump stays a jump", abs(vel(w)[1] + 0.1) < 1e-6)
+    w.mu.mem_write(w.mods["FastFall"] + 0x60, b"\1"), w.tick("FastFall")
+    check_that("Jumps on: those too", vel(w)[1] == -1.0)
+    w = world({(0, 64, 0): "ladder", (0, 62, 0): "stone"})
+    vel(w, 0.0, -0.15, 0.0), w.tick("FastFall")
+    check_that("not on a ladder", abs(vel(w)[1] + 0.15) < 1e-6)
+
+
+def parkour():
+    print("Parkour")
+    floor = {(x, 63, z): "stone" for x in (-1, 0, 1) for z in range(-2, 4)}     # ends at z = 4
+    def run(blocks, v=0.153):
+        """Runs along z and says where it jumped."""
+        w, z = Play(blocks), 0.5
+        for _ in range(40):
+            w.put_floats(w.u(w.lp + 0x248), [0.5, 65.62, z, 0.5, 65.62, z, 0.0, 0.0, v])
+            w.put_floats(w.u(w.lp + 0x250), [0.2, 64.0, z - 0.3, 0.8, 65.8, z + 0.3])
+            w.tick("Parkour")
+            if w.pressed("Parkour")["jump"]: return z
+            z += v + 0.13
+            if z - 0.3 > 4.0: return None if len(blocks) == len(floor) else z
+        return -1
+    z = run(floor)
+    check_that(f"jumps in the last step before the edge: {z and round(z - 4.0, 2)} past it, 0.3 is the most", z is not None and 0.0 <= z - 4.0 <= 0.3)
+    more = dict(floor); more.update({(x, 62, z): "stone" for x in (-1, 0, 1) for z in range(4, 9)})
+    check_that("walks down a single step", (run(more) or 9) > 4.3)
+    check_that("sneaking stays on the ground", run(floor, 0.035) in (None, -1))
+    w = Play(floor)
+    w.put_floats(w.u(w.lp + 0x250), [0.2, 64.0, 3.95, 0.8, 65.8, 4.55]), vel(w, 0.0, 0.0, 0.15), w.leave(GROUND, w.lp), w.tick("Parkour")
+    check_that("not in mid-air", not w.pressed("Parkour")["jump"])
+
+
+def fastswim():
+    print("FastSwim")
+    w = Play()
+    vel(w, 0.0, 0.0, 0.05), w.pressed("FastSwim"), w.tick("FastSwim")
+    check_that("nothing on land", abs(flat(vel(w)) - 0.05) < 1e-6)
+    w.join(WATER, w.lp), w.pressed("FastSwim"), w.tick("FastSwim")
+    check_that("swims faster", abs(vel(w)[2] - 0.33) < 0.003 and vel(w)[1] == 0)
+    w.mu.mem_write(w.move, bytes(0x64)), w.mu.mem_write(w.move + 0x10, b"\x80")
+    at = w.mods["FastSwim"]; w.call(w.u(w.u(at) + MOVE), at, w.move)
+    vel(w, 0.0, 0.02, 0.0), w.tick("FastSwim")
+    check_that("jump swims up", vel(w)[1] > 0.2)
+
+
+PARTS = (registering, bots, autotool, refill, toolsaver, blockinfo, playeralert, lowhealth,
+         criticals, wtap, jumpreset, targetstrafe, crystalaura, targethud,
+         autoweapon, keeprange, juke, hittimer, speed, longjump, airstrafe, fastfall, parkour, fastswim)
 
 
 def run_part(number):

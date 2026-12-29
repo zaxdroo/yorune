@@ -96,6 +96,24 @@ LMB Toggle  |  RMB Settings  |  MMB Bind  |  Ctrl+F Search¦Clic izq. activar  |
 LMB bind key  |  RMB unbind¦Izq. asignar  |  Der. quitar¦Esq. definir  |  Dir. remover¦Gauche assigner  |  Droit retirer¦Links belegen  |  Rechts lösen¦ЛКМ назначить  |  ПКМ убрать¦左键绑定  |  右键解除¦左 割当  |  右 解除
 Press any key  |  ESC cancel  |  BS/DEL clear¦Pulsa una tecla  |  ESC cancelar  |  BS/SUPR borrar¦Aperte uma tecla  |  ESC cancelar  |  BS/DEL limpar¦Appuyez sur une touche  |  ÉCHAP annuler  |  SUPPR effacer¦Taste drücken  |  ESC abbrechen  |  ENTF löschen¦Нажмите клавишу  |  ESC отмена  |  DEL сброс¦按任意键  |  ESC 取消  |  DEL 清除¦キーを押す  |  ESC 中止  |  DEL 消去
 Press any key to bind (ESC cancel, BS/DEL clear)¦Pulsa una tecla (ESC cancelar, SUPR borrar)¦Aperte uma tecla (ESC cancela, DEL limpa)¦Appuyez sur une touche (ÉCHAP annule, SUPPR efface)¦Taste drücken (ESC bricht ab, ENTF löscht)¦Нажмите клавишу (ESC отмена, DEL сброс)¦按任意键绑定（ESC 取消，DEL 清除）¦割り当てるキーを押す（ESC 中止、DEL 消去）
+Items¦Objetos¦Itens¦Objets¦Items¦Предметы¦物品¦アイテム
+Pick an item¦Elige un objeto¦Escolha um item¦Choisis un objet¦Wähle ein Item¦Выберите предмет¦选择物品¦アイテムを選択
+Count¦Cantidad¦Quantidade¦Quantité¦Anzahl¦Количество¦数量¦個数
+Level¦Nivel¦Nível¦Niveau¦Stufe¦Уровень¦等级¦レベル
+Ultimate¦Definitivo¦Supremo¦Ultime¦Ultimativ¦Максимум¦终极¦最強
+Clear¦Quitar¦Limpar¦Effacer¦Leeren¦Очистить¦清除¦クリア
+Give¦Dar¦Dar¦Donner¦Geben¦Выдать¦给予¦入手
+Enchant held¦Encantar mano¦Encantar mão¦Enchanter main¦Hand verzaubern¦Зачаровать¦附魔手持¦手持ちに付与
+Only in your own worlds¦Solo en tus propios mundos¦Só nos seus mundos¦Seulement dans tes mondes¦Nur in eigenen Welten¦Только в ваших мирах¦仅限自己的世界¦自分のワールドのみ
+Open one of your worlds first¦Abre primero uno de tus mundos¦Abra antes um dos seus mundos¦Ouvre d'abord un de tes mondes¦Öffne zuerst eine deiner Welten¦Сначала откройте свой мир¦请先打开自己的世界¦先に自分のワールドを開いてください
+The game has no item list yet¦El juego aún no tiene la lista¦O jogo ainda não tem a lista¦Le jeu n'a pas encore la liste¦Das Spiel hat noch keine Liste¦Список предметов ещё не готов¦游戏还没有物品列表¦アイテム一覧がまだありません
+No matching items¦Sin resultados¦Nenhum item encontrado¦Aucun objet trouvé¦Keine Items gefunden¦Ничего не найдено¦没有匹配的物品¦該当なし
+Pick an item first¦Elige antes un objeto¦Escolha antes um item¦Choisis d'abord un objet¦Wähle zuerst ein Item¦Сначала выберите предмет¦请先选择物品¦先にアイテムを選択
+Inventory full¦Inventario lleno¦Inventário cheio¦Inventaire plein¦Inventar voll¦Инвентарь полон¦物品栏已满¦持ち物がいっぱい
+Given!¦¡Entregado!¦Entregue!¦Donné !¦Erhalten!¦Выдано!¦已给予!¦入手しました!
+Enchanted!¦¡Encantado!¦Encantado!¦Enchanté !¦Verzaubert!¦Зачаровано!¦已附魔!¦付与しました!
+Hold an item first¦Sostén antes un objeto¦Segure antes um item¦Tiens d'abord un objet¦Halte zuerst ein Item¦Возьмите предмет в руку¦请先手持物品¦先にアイテムを持ってください
+LMB Pick  |  RMB Take  |  Ctrl+F Search¦Izq. Elegir  |  Der. Tomar  |  Ctrl+F Buscar¦Esq. Escolher  |  Dir. Pegar  |  Ctrl+F Buscar¦Clic G Choisir  |  Clic D Prendre  |  Ctrl+F Chercher¦LMT Wählen  |  RMT Nehmen  |  Strg+F Suchen¦ЛКМ Выбрать  |  ПКМ Взять  |  Ctrl+F Поиск¦左键 选择  |  右键 获取  |  Ctrl+F 搜索¦左 選択  |  右 入手  |  Ctrl+F 検索
 """
 
 # Used by the launcher (launcher/src/lang_table.rs)
@@ -384,6 +402,18 @@ Couldn't reach GitHub¦No se pudo conectar con GitHub¦Não deu para conectar ao
 The download failed. Check your internet and try again.¦Falló la descarga. Revisa tu conexión e inténtalo otra vez.¦O download falhou. Veja sua internet e tente de novo.¦Échec du téléchargement. Vérifiez votre connexion et réessayez.¦Download fehlgeschlagen. Prüfe dein Internet und versuche es erneut.¦Не удалось скачать. Проверьте интернет и повторите.¦下载失败。请检查网络后重试。¦ダウンロードに失敗しました。通信を確認してもう一度どうぞ。
 The download was damaged. Try again.¦La descarga llegó dañada. Inténtalo otra vez.¦O download veio danificado. Tente de novo.¦Le téléchargement est endommagé. Réessayez.¦Der Download war beschädigt. Versuche es erneut.¦Файл повреждён при загрузке. Повторите.¦下载的文件已损坏。请重试。¦ファイルが壊れていました。もう一度どうぞ。
 Couldn't replace the old files. Move the launcher to a normal folder, such as Documents.¦No se pudieron cambiar los archivos. Mueve el launcher a una carpeta normal, como Documentos.¦Não deu para trocar os arquivos. Mova o launcher para uma pasta comum, como Documentos.¦Impossible de remplacer les fichiers. Déplacez le lanceur dans un dossier normal, comme Documents.¦Die alten Dateien ließen sich nicht ersetzen. Verschiebe den Launcher in einen normalen Ordner, etwa Dokumente.¦Не удалось заменить файлы. Переместите лаунчер в обычную папку, например «Документы».¦无法替换旧文件。请把启动器移到普通文件夹，例如“文档”。¦古いファイルを置き換えられません。ドキュメントなど普通のフォルダーに移してください。
+Minecraft news¦Noticias de Minecraft¦Notícias do Minecraft¦Actus Minecraft¦Minecraft-News¦Новости Minecraft¦Minecraft 新闻¦Minecraft ニュース
+NEWS¦NOTICIAS¦NOTÍCIAS¦ACTUALITÉS¦NEWS¦НОВОСТИ¦新闻¦ニュース
+Headlines at the top right, from Mojang's own launcher¦Titulares arriba a la derecha, del launcher de Mojang¦Manchetes no canto superior direito, do launcher da Mojang¦Titres en haut à droite, depuis le lanceur de Mojang¦Schlagzeilen oben rechts, aus Mojangs eigenem Launcher¦Заголовки справа вверху из лаунчера Mojang¦右上角的头条，来自 Mojang 启动器¦右上の見出し、Mojang のランチャーから
+All¦Todo¦Tudo¦Tout¦Alles¦Все¦全部¦すべて
+Game updates¦Actualizaciones¦Atualizações¦Mises à jour¦Spiel-Updates¦Обновления игры¦游戏更新¦アップデート
+News¦Noticias¦Notícias¦Actus¦News¦Новости¦新闻¦ニュース
+Update {}¦Versión {}¦Versão {}¦Version {}¦Update {}¦Обновление {}¦更新 {}¦更新 {}
+Today¦Hoy¦Hoje¦Aujourd'hui¦Heute¦Сегодня¦今天¦今日
+Loading...¦Cargando...¦Carregando...¦Chargement...¦Lädt...¦Загрузка...¦加载中...¦読み込み中...
+Nothing here yet¦Aún no hay nada¦Nada aqui ainda¦Rien pour l'instant¦Noch nichts da¦Пока пусто¦暂无内容¦まだ何もありません
+Couldn't load the news. Check your internet.¦No se pudieron cargar las noticias. Revisa tu conexión.¦Não deu para carregar as notícias. Veja sua internet.¦Impossible de charger les actus. Vérifiez votre connexion.¦News konnten nicht geladen werden. Prüfe dein Internet.¦Не удалось загрузить новости. Проверьте интернет.¦无法加载新闻，请检查网络。¦ニュースを読み込めません。接続を確認してください。
+Read on minecraft.net¦Leer en minecraft.net¦Ler no minecraft.net¦Lire sur minecraft.net¦Auf minecraft.net lesen¦Читать на minecraft.net¦在 minecraft.net 阅读¦minecraft.net で読む
 Get started¦Empezar¦Começar¦Commencer¦Los geht's¦Начать¦开始使用¦はじめる
 """
 

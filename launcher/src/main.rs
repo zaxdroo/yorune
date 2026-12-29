@@ -8,6 +8,7 @@ mod lang_table;
 mod launcher_cfg;
 mod logbook;
 mod modules;
+mod news;
 mod poses;
 mod self_update;
 mod theme;

@@ -2,6 +2,7 @@
 # Photographs the launcher's screens with its own empty settings.  shots.sh <out.png> [update]
 S=$(mktemp -d); mkdir -p $S/data $S/out; X="$(cd "$(dirname "$0")" && pwd)/target/shots/release/yorune-launcher.exe"
 [ "$2" = pages ] && export YORUNE_SHOTS_PAGES=1 && mkdir -p $S/data/Yorune/Configs && cp "${3:-/dev/null}" $S/data/Yorune/Configs/default.conf
+[ "$2" = news ] && export YORUNE_SHOTS_NEWS=1
 [ "$2" = update ] && export YORUNE_SHOTS_UPDATE=1
 if [ "$2" = logs ]; then      # shots.sh <out.png> logs <folder with logs.txt, YoruneStandIn.exe and a .dll> <folder to copy the logs to>
   export YORUNE_SHOTS_LOGS=1; mkdir -p $S/data/Yorune; cp "$3/logs.txt" $S/data/Yorune/logs.txt; cp "$3/Yorune_26_71.dll" $S/

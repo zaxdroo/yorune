@@ -1684,25 +1684,41 @@ def main():
         cgui_raw = f.read()
     assert OLD_NAME.upper() not in cgui_raw.upper(), "menu blob is out of date, run build_menu.sh"
     CGUI_VA = HBEXT_VA + HBEXT_SIZE  # 0x428000
-    CGUI_SIZE = 0x40000              # the menu ends at about 0x27420; the extra modules follow at 0x29000
+    CGUI_SIZE = 0x58000              # the menu, the extra modules at 0x34000 and the bots at 0x40000 (the build scripts check that they do not meet)
     assert len(cgui_raw) <= CGUI_SIZE, f"clickgui_sidebar_26_71.bin too large: {len(cgui_raw)}"
     cgui_padded = bytearray(cgui_raw + b"\x00" * (CGUI_SIZE - len(cgui_raw)))
 
     # 6g-1. AutoTool ... LowHealth, and the PvP modules Criticals ... TargetHUD (yorune_extras_26_71.c, build_extras.sh)
-    EXTRAS_OFF = 0x29000
+    EXTRAS_OFF = 0x34000
     with open(os.path.join(WORKSPACE, "yorune_extras_26_71.bin"), "rb") as f:
         extras = f.read()
-    assert 0x24100 + 0x3400 < EXTRAS_OFF and len(cgui_raw) < EXTRAS_OFF, "menu blob now reaches the extra modules"
+    assert len(cgui_raw) < EXTRAS_OFF, "menu blob now reaches the extra modules"
     assert EXTRAS_OFF + len(extras) <= CGUI_SIZE, "extra modules do not fit"
     cgui_padded[EXTRAS_OFF:EXTRAS_OFF + len(extras)] = extras
+    # BaseFinder and XrayBot (yorune_bots_26_71.c, build_bots.sh)
+    BOTS_OFF = 0x40000
+    with open(os.path.join(WORKSPACE, "yorune_bots_26_71.bin"), "rb") as f:
+        bots = f.read()
+    assert EXTRAS_OFF + len(extras) <= BOTS_OFF and BOTS_OFF + len(bots) <= CGUI_SIZE, "the bots do not fit"
+    cgui_padded[BOTS_OFF:BOTS_OFF + len(bots)] = bots
     reg_va = 0x1801EC773
     patch_bytes(
         buf, reloc_ranges, va_to_file_off(pe, reg_va),
         b"\xE8" + struct.pack("<i", (B_BASE + HBEXT_VA + 0x80) - (reg_va + 5)),
-        b"\xE8" + struct.pack("<i", (B_BASE + CGUI_VA + EXTRAS_OFF) - (reg_va + 5)),
-        "ModuleManager::initModules tail -> extras_register (which first runs automace_register) @ 0x1801ec773",
+        b"\xE8" + struct.pack("<i", (B_BASE + CGUI_VA + BOTS_OFF) - (reg_va + 5)),
+        "ModuleManager::initModules tail -> bots_register (which first runs extras_register and automace_register) @ 0x1801ec773",
         manifest["null_safety_guards"],
     )
+
+    # The client's own lists in the game's entity registry outlive the client: take them over when it is loaded again.
+    for site, entry, name in ((0x1800996A0, 0x98, "first"), (0x1801CA900, 0xA0, "Hitbox")):
+        patch_bytes(
+            buf, reloc_ranges, va_to_file_off(pe, site),
+            bytes.fromhex("488b4010e90b010000"),
+            b"\xE9" + struct.pack("<i", B_BASE + CGUI_VA + entry - (site + 5)) + b"\x90" * 4,
+            f"entity list found ({name}) -> adopt_storage @ {hex(site)}",
+            manifest["null_safety_guards"],
+        )
 
     # Wire 5 surgical call-site hooks into .cgui entry table (+0x00..+0x20):
     cgui_call_hooks = [
@@ -1770,6 +1786,8 @@ def main():
 
     # The Arraylist module's draw slot is a relocated pointer, so writing another one keeps working with ASLR.
     hud_patch(0x180301DD8, struct.pack("<Q", 0x180142AC0), struct.pack("<Q", CGUI + 0x30), "Arraylist draw -> cgui_module_list")
+    # The menu module does nothing in its tick: the Items tab gives and enchants there.
+    hud_patch(0x180319CB0, struct.pack("<Q", 0x180015BB0), struct.pack("<Q", CGUI + 0x88), "ClickGui tick -> cgui_items_tick")
     for va, entry, what in [
         (0x1800543B6, 0x38, "pop-up loop -> cgui_popups_tramp"),
         (0x1800531A6, 0x40, "watermark block -> cgui_watermark_tramp"),

@@ -9,6 +9,7 @@ rfd = "0.15"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 miniz_oxide = "0.8"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 yorune-porter = { path = "../porter" }
 windows-sys = { version = "0.59", features = [
     "Win32_Foundation",
