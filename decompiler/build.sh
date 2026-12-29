@@ -27,3 +27,7 @@ done
 wait
 g++ -O2 -std=c++17 -D_WINDOWS -Iengine -Izlib -static src/*.cpp build/*.o -o yorune-decompile.exe
 echo "built yorune-decompile.exe"
+# what gives names to things in versions of the game whose code has changed (needs Rust; without it the patterns alone are used)
+for porter in ../yorune-porter ../porter; do
+    [ -f $porter/Cargo.toml ] && command -v cargo > /dev/null && (cd $porter && cargo build --release --quiet) && cp $porter/target/release/porter.exe yorune-names.exe && echo "built yorune-names.exe"
+done; true

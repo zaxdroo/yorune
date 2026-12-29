@@ -7,7 +7,7 @@
 
 struct Important {
     struct Table { std::string name, how; uint32_t rva; uint32_t slots; };
-    struct Field { std::string owner, name, how; uint32_t offset; };
+    struct Field { std::string owner, name, how; uint32_t offset; std::string about = std::string(); };
     struct Function { std::string name; uint32_t rva; };
     struct Component { std::string name; uint32_t key; size_t uses; };
     struct Slot { std::string name; uint32_t index; };   // where a function sits in its class's table
@@ -18,7 +18,8 @@ struct Important {
     std::vector<Table> tables;
     std::vector<Field> fields;
     std::vector<Function> functions;
-    std::vector<std::string> missing;   // "name - why"
+    std::vector<std::string> missing;
+    std::vector<std::string> notes;   // where two ways of finding something did not agree   // "name - why"
 
     const Table *table(const std::string &name) const;
     const Field *field(const std::string &owner, const std::string &name) const;
@@ -26,7 +27,9 @@ struct Important {
 };
 
 // Reads the rules, names what it finds in `finder` (Class::vf12 for unnamed virtual functions).
-Important findImportant(const Image &img, Finder &finder, const std::string &rules);
+// `known`: what the updater recognised; it fills in what the rules do not find any more.
+struct Known;
+Important findImportant(const Image &img, Finder &finder, const std::string &rules, const Known &known);
 
 // important.txt, sdk.hpp and classes\<Class>.txt
 void writeImportant(const Image &img, const Finder &finder, const Important &found, const std::filesystem::path &out);

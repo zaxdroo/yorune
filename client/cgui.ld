@@ -17,6 +17,11 @@ SECTIONS
     .bss ALIGN(16) : { *(.bss*) *(COMMON) }
     _cgui_end = .;
     ASSERT(_cgui_end <= 0x18045C000, "the menu reaches the extra modules")
+    /* the drawings for the Tab UI: a block of their own behind your own modules (build_menu.sh makes a second file) */
+    . = 0x180498000;
+    .far : { *(.far*) }
+    _far_end = .;
+    ASSERT(_far_end <= 0x1804A0000, "the drawings do not fit")
     /DISCARD/ : {
         *(.pdata*)
         *(.xdata*)

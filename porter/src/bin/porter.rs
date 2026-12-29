@@ -1,6 +1,7 @@
 //! For developers:
 //!   porter make <game.exe> <client.dll> <spec.json> <out.dll>    add the clue file to a client
 //!   porter find <game.exe> <client.dll> [out.dll]                show what is found in a game, and build for it
+//!   porter names <game.exe> <client.dll> <offsets.json> <out>    write down what it recognises in a game, for the decompiler
 use std::path::Path;
 use yorune_porter::{build, find, image::Image, make, port};
 
@@ -66,6 +67,46 @@ fn run() -> Result<(), String> {
             }
             Ok(())
         }
-        _ => Err("porter make <game> <client> <spec> <out>  |  porter find <game> <client> [out]".into()),
+        ["names", game, client, names, out] => {
+            let image = Image::open(Path::new(game))?;
+            let raw = file(client)?;
+            let port = port::detach(&raw).1.ok_or("this client has no clue file")?;
+            // [name, kind, about, certain] by id
+            let known: std::collections::HashMap<String, (String, String, String, bool)> = serde_json::from_slice(&file(names)?).map_err(|e| format!("{names}: {e}"))?;
+            let found = find::find(&image, &port, &|_| {});
+            let head = file(game)?;
+            let word = |at: usize| head.get(at..at + 4).map_or(0, |b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]));
+            let pe = word(0x3C) as usize;
+            let mut text = format!("# Made by the updater from the fingerprints of game {}. Which game this was read from:\ngame | {:x} | {:x}\n", port.game, word(pe + 8), word(pe + 24 + 56));
+            for (t, f) in port.tables.iter().zip(&found.tables) {
+                if let Some((rva, slots)) = f {
+                    text += &format!("table | {} | {rva:x} | {slots}\n", t.name);
+                }
+            }
+            let mut lost = 0;
+            for (i, w) in port.wants.iter().enumerate() {
+                if let (Some(n), Some(v)) = (w.id.strip_prefix("sig."), &found.values[i]) {
+                    text += &format!("sig | {n} | {:x}\n", v.value);
+                }
+                let Some((name, _, about, sure)) = known.get(&w.id) else { continue };
+                let kind = match w.kind {
+                    port::Kind::Address => "func",
+                    port::Kind::Virtual => "slot",
+                    port::Kind::Field => "field",
+                    port::Kind::Key => continue, // the decompiler works those out itself
+                };
+                match &found.values[i] {
+                    Some(v) => text += &format!("{kind} | {name} | {:x} | {}{about}\n", v.value, if *sure { "" } else { "(not certain) " }),
+                    None => {
+                        lost += 1;
+                        text += &format!("lost | {name} | {}\n", found.reasons[i]);
+                    }
+                }
+            }
+            std::fs::write(out, text).map_err(|e| format!("{out}: {e}"))?;
+            println!("{} values recognised, {lost} not; {}/{} functions alike; {:.1}s", port.wants.len() - found.values.iter().filter(|v| v.is_none()).count(), found.matched, port.shapes.len(), start.elapsed().as_secs_f32());
+            Ok(())
+        }
+        _ => Err("porter make <game> <client> <spec> <out>  |  porter find <game> <client> [out]  |  porter names <game> <client> <offsets.json> <out>".into()),
     }
 }

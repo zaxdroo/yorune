@@ -1,22 +1,21 @@
-New modules that play for you, an item menu, and Minecraft news in the launcher.
+A new Tab UI for changing modules while you play, smarter bots, and your own modules.
 
 ## New in the game
 
-- **XrayBot:** pick your ores and it finds them, digs to them, mines the whole vein and picks up what falls out. It keeps away from lava, swims, fights monsters, and puts a torch under falling gravel if you have torches in your hotbar. You see its route and the blocks it will break. It goes on in menus and in the background if you turn off "Enable Game Pause" and "Show Pause Menu on Focus Lost" in Minecraft's settings.
-- **BaseFinder:** searches the chunks around you for chests, beacons and other signs of a base, and lists each place with what is in it.
-- **Items menu:** a new tab in the menu to search items, give them to yourself and enchant them. It only works in your own single-player worlds.
-- **Ten more modules:** AutoWeapon, KeepRange, Juke and HitTimer for fights; Speed, LongJump, AirStrafe, FastFall, Parkour and FastSwim for moving.
+- **Tab UI:** the small menu at the top left is new. Walk through it with the arrow keys without stopping: pick a category, tap right to switch a module on or off, hold right to change its settings. It shows how many modules are on, their keys, switches, sliders and what each one does. It follows your menu's look and language. Turn it on or off with "TabGui" in the HUD module.
+- **XrayBot:** no more long waits. It looks for ores in new places by itself, checks that it really picked things up, throws out junk when your inventory gets full, and can build bridges, pillars and a shelter.
 
 ## New in the launcher
 
-- **Minecraft news:** headlines with pictures at the top right. Click one to read all the news and what each game update changed. You can turn it off in Settings.
-- The Modules page has all the new modules.
+- **Create:** write your own modules in the launcher and use them in the game. The Offsets page shows what your modules can work with.
+- Settings are tiles now, with more to change.
+- Make the window bigger or smaller, or use it in full screen.
 
-## Fixed
+## For developers
 
-- Loading the client twice in the same game no longer crashes it.
+- The decompiler recognises functions by what they do as well as by their bytes, so it should keep working after more game updates.
 
-XrayBot is brand new and has mostly been tested outside the real game. Try it in a test world first, and tell me what its info card said if it does something odd.
+The Tab UI, the bot's new tricks and the Create page have only been tested outside the real game. Try them in a test world first.
 
 ## Install
 

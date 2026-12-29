@@ -1,8 +1,10 @@
 #include "important.hpp"
+#include "known.hpp"
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <fstream>
+#include <map>
 #include <set>
 #include <sstream>
 
@@ -138,7 +140,7 @@ static void parents(const Image &img, const Finder &finder, Important &found, co
     for (; next < names.size(); next++) found.missing.push_back(names[next] + " - parent constructor not found");
 }
 
-Important findImportant(const Image &img, Finder &finder, const std::string &path) {
+Important findImportant(const Image &img, Finder &finder, const std::string &path, const Known &known) {
     struct Rule { std::string name, kind, data; Pattern pattern; std::vector<uint32_t> at; };
     Important found;
     std::vector<Rule> rules;
@@ -156,7 +158,7 @@ Important findImportant(const Image &img, Finder &finder, const std::string &pat
         r.name = trim(line.substr(0, one));
         r.kind = trim(line.substr(one + 1, two - one - 1));
         r.data = trim(line.substr(two + 1));
-        if ((r.kind == "table" || r.kind == "func" || r.kind == "virtual" || r.kind == "field") && !Pattern::parse(r.data, r.pattern)) {
+        if ((r.kind == "table" || r.kind == "func" || r.kind == "virtual" || r.kind == "field") && r.data.find('{') == std::string::npos && !Pattern::parse(r.data, r.pattern)) {
             found.missing.push_back(r.name + " - unreadable pattern");
             continue;
         }
@@ -213,6 +215,8 @@ Important findImportant(const Image &img, Finder &finder, const std::string &pat
         }
     }
 
+    addKnownTables(finder, found, known);
+
     for (const Rule &r : rules) {
         if (r.kind != "virtual") continue;
         const Important::Table *t = found.table(r.name.substr(0, r.name.find("::")));
@@ -232,7 +236,7 @@ Important findImportant(const Image &img, Finder &finder, const std::string &pat
 
     for (const Rule &r : rules) {
         size_t dot = r.name.find('.');
-        if (r.kind != "field" && r.kind != "slot") continue;
+        if ((r.kind != "field" && r.kind != "slot") || r.data.find('{') != std::string::npos) continue;
         std::string owner = r.name.substr(0, dot), name = dot == std::string::npos ? "" : r.name.substr(dot + 1);
         if (r.kind == "field") {
             if (r.at.empty() || r.pattern.capture < 0) { found_or_not(r); continue; }
@@ -265,6 +269,54 @@ Important findImportant(const Image &img, Finder &finder, const std::string &pat
         c.uses = finder.matches(p, 1000000).size();
         if (!c.uses) miss(r, "the game's code never uses this key");
         else found.components.push_back(c);
+    }
+
+    addKnownNames(img, finder, found, known);
+
+    // patterns with a value in them that is known by now: "48 8B B1 {MinecraftGame.clientInstances}"
+    for (const Rule &r : rules) {
+        size_t dot = r.name.find('.');
+        if (r.kind != "field" || r.data.find('{') == std::string::npos || dot == std::string::npos) continue;
+        std::string text = r.data, rest, needs;
+        for (size_t open; (open = text.find('{')) != std::string::npos && needs.empty();) {
+            size_t close = text.find('}', open);
+            std::string what = text.substr(open + 1, close == std::string::npos ? close : close - open - 1);
+            bool small = what.size() > 2 && what.compare(what.size() - 2, 2, ":1") == 0;
+            if (small) what.resize(what.size() - 2);
+            const Important::Field *f = found.field(what.substr(0, what.find('.')), what.substr(what.find('.') + 1));
+            if (!f || close == std::string::npos || (small && f->offset > 127)) { needs = what; break; }
+            char bytes[16];
+            std::snprintf(bytes, sizeof(bytes), small ? "%02X" : "%02X %02X %02X %02X", f->offset & 255, f->offset >> 8 & 255, f->offset >> 16 & 255, f->offset >> 24);
+            text.replace(open, close - open + 1, bytes);
+        }
+        if (!needs.empty()) { miss(r, "needs " + needs); continue; }
+        if (size_t gap = text.find("..."); gap != std::string::npos) { rest = text.substr(gap + 3); text = text.substr(0, gap); }
+        Pattern p, q;
+        if (!Pattern::parse(text, p) || !(rest.empty() || Pattern::parse(rest, q)) || (rest.empty() ? p : q).capture < 0) { miss(r, "unreadable pattern"); continue; }
+        std::map<uint32_t, int> votes;
+        int all = 0;
+        for (uint32_t at : finder.matches(p, 64)) {
+            const Pattern &c = rest.empty() ? p : q;
+            if (!rest.empty()) {                                          // the second part follows within 128 bytes
+                uint32_t from = at + (uint32_t)p.bytes.size(), n = 0;
+                auto fits = [&](uint32_t to) {
+                    for (size_t i = 0; i < q.bytes.size(); i++)
+                        if (q.mask[i] && img.read<uint8_t>(to + (uint32_t)i) != q.bytes[i]) return false;
+                    return true;
+                };
+                while (n < 128 && !fits(from + n)) n++;
+                if (n == 128) continue;
+                at = from + n;
+            }
+            uint32_t v = 0;
+            for (int i = 0; i < c.captureLength && i < 4; i++) v |= (uint32_t)img.read<uint8_t>(at + c.capture + i) << (8 * i);
+            votes[v]++;
+            all++;
+        }
+        auto best = std::max_element(votes.begin(), votes.end(), [](auto &a, auto &b) { return a.second < b.second; });
+        if (votes.empty() || best->second * 2 <= all) { miss(r, votes.empty() ? "not found (the game changed here)" : "the matches disagree"); continue; }
+        if (best->second < all) found.notes.push_back(r.name + " - " + std::to_string(best->second) + " of " + std::to_string(all) + " places in the code say +" + hex(best->first) + ", which is used");
+        found.fields.push_back({r.name.substr(0, dot), r.name.substr(dot + 1), "read from code", best->first});
     }
 
     // a function's place in its class's table is how code calls it
@@ -318,7 +370,7 @@ static void writeSdk(const Important &found, const std::filesystem::path &out) {
     for (auto &owner : owners) {
         h << "namespace " << owner << " {  // field offsets\n";
         for (auto &f : found.fields)
-            if (f.owner == owner) h << "    constexpr size_t " << f.name << " = " << hex(f.offset) << ";\n";
+            if (f.owner == owner) h << "    constexpr size_t " << identifier(f.name) << " = " << hex(f.offset) << ";" << (f.about.empty() ? "" : "  // " + f.about) << "\n";
         h << "}\n";
     }
     h << "namespace slot {  // position in the class's virtual function table\n";
@@ -454,8 +506,12 @@ void writeImportant(const Image &img, const Finder &finder, const Important &fou
     f << "\nFIELDS (offset inside the object)\n";
     for (auto &x : found.fields) {
         char b[160];
-        std::snprintf(b, sizeof(b), "  %-44s +%-7s %s\n", (x.owner + "." + x.name).c_str(), hex(x.offset).c_str(), x.how.c_str());
-        f << b;
+        std::snprintf(b, sizeof(b), "  %-44s +%-7s %-16s", (x.owner + "." + x.name).c_str(), hex(x.offset).c_str(), x.how.c_str());
+        f << b << x.about << "\n";
+    }
+    if (!found.notes.empty()) {
+        f << "\nNOTES\n";
+        for (auto &m : found.notes) f << "  " << m << "\n";
     }
     if (!found.missing.empty()) {
         f << "\nMISSING\n";

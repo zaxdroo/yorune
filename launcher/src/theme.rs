@@ -848,6 +848,14 @@ pub fn tab_icon(p: &Painter, tab: &str, c: Pos2, ink: Color32, hover: f32, accen
                 p.circle(v(x, y), 2.7, if hover > 0.0 { accent } else { ink }, Stroke::new(1.2_f32, ink));
             }
         }
+        "Create" => {
+            // a pencil that writes
+            let d = hover * 1.8;
+            p.line_segment([v(5.5 + d, -6.5), v(-2.5 + d, 1.5)], Stroke::new(4.4_f32, ink));
+            p.line_segment([v(5.0 + d, -6.0), v(-1.5 + d, 0.5)], Stroke::new(1.6_f32, if hover > 0.0 { accent } else { ink }));
+            p.add(egui::Shape::convex_polygon(vec![v(-4.6 + d, 0.2), v(-1.4 + d, 3.4), v(-6.2 + d, 5.0)], ink, Stroke::NONE));
+            line(v(-7.0, 7.5), v(-1.0 + hover * 8.0, 7.5));
+        }
         "Builds" => {
             let lid = -3.0 - bob * 1.5;
             p.rect_stroke(Rect::from_min_max(v(-7.0, -2.0), v(7.0, 7.0)), CornerRadius::same(2), s, StrokeKind::Middle);

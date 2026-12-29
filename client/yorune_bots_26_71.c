@@ -37,6 +37,7 @@ void bots_entry_table(void) {
 #define VT_DIG_GO            0x18u       /*           (position, face, player position, bool *done) */
 #define VT_DIG_STOP          0x20u       /*           (position) */
 #define OFF_DIGGING          0xB62u      /* set while the player digs: without it, going on starts again */
+#define MC_DROP_SLOT         0x357F860u /* PlayerInventory: (slot, only clear it, all of it, container, scatter) */
 #define OFF_BAG_EMPTY        0xE0u       /* Inventory: the first empty place, or -1 */
 
 /* gcc may turn copying a struct into these */
@@ -53,6 +54,7 @@ enum { AIR, SOFT, WATER, LAVA, SOLID, HARD, BAD };          /* SOFT is walked th
 #define IS_WANTED   1u
 #define IS_FALLING  2u
 #define IS_TORCH    4u
+#define IS_PLAIN    8u               /* a block can be put against it without using it */
 
 typedef struct { uint8_t *block; float ticks; uint8_t kind, flags, sign, tool; } Known;     /* ticks < 0: not asked yet */
 #define KNOWN       1024
@@ -94,6 +96,8 @@ static const char LIST_BAD[] = "fire soul_fire cactus magma web powder_snow swee
 static const char LIST_HARD[] = "bedrock barrier border_block allow deny jigsaw structure_block end_portal_frame reinforced_deepslate command_block chain_command_block "
     "repeating_command_block chest trapped_chest ender_chest barrel furnace lit_furnace blast_furnace smoker hopper dropper dispenser bed beacon enchanting_table "
     "brewing_stand anvil lodestone respawn_anchor crafting_table jukebox lectern mob_spawner spawner trial_spawner vault sculk_shrieker sculk_sensor unknown";
+static const char LIST_BLOCKS[] = "cobblestone cobbled_deepslate dirt coarse_dirt stone deepslate netherrack andesite diorite granite tuff calcite blackstone basalt "
+    "end_stone stone_bricks deepslate_bricks mossy_cobblestone packed_ice hardened_clay";
 static const char LIST_TORCH[] = "torch soul_torch copper_torch underwater_torch";       /* what a falling block breaks on */
 static const char LIST_FALLING[] = "sand red_sand gravel suspicious_sand suspicious_gravel";
 
@@ -126,8 +130,9 @@ static uint8_t sign_of(const char *s, uint64_t n) {
 #define NODES       20000
 #define SLOTS       65536            /* a power of two */
 #define LONGEST     400
+#define GOALS       24
 #define SPAN        62               /* how far from the start it may lead */
-typedef struct { uint32_t key; uint16_t from; uint8_t closed, pad; float cost, guess; } Node;
+typedef struct { uint32_t key; uint16_t from; uint8_t closed, built; float cost, guess, breath; } Node;      /* built: it stands on a block it put there; breath: ticks without air by then */
 
 /* One module's working memory; too big for the client's own, so it is asked for once. */
 typedef struct {
@@ -140,15 +145,20 @@ typedef struct {
     int dig_goal, steps;             /* dig_goal: 0 = a place, 1 = a block to dig, 2 = something lying there */
     int pass, quick, first_steps;
     float limit, eager;              /* no way that takes longer than this; how much it is drawn to the goal */
-    Cell first[LONGEST];
+    Cell first[LONGEST], first_goal;
+    Cell goals[GOALS];               /* dig_goal 4: any of these blocks, whichever is quickest */
+    int goal_count, no_build, spent; /* spent: ticks used on looking for a better way */
+    float cost;
 } Brain;
 
 static Brain *g_brain;
+static uint8_t *g_self;             /* XrayBot */
 static void *g_manager;
 static uint32_t g_want;              /* which blocks XrayBot is after: one bit for each switch */
 static uint8_t *g_lp;
 static Blocks g_blocks;
 static int g_may_swim;
+static int g_have;                   /* blocks on the hotbar it may build with */
 static int g_torches;                /* there are torches on the hotbar, and they may be used */
 static float g_slow = 1.0f;          /* how much slower it digs in the place that is looked at: water, and nothing underfoot */
 
@@ -217,6 +227,7 @@ static void learn(Known *k, uint8_t *block) {
     else if (listed(LIST_HARD, s, n) || ends(s, n, "shulker_box")) k->kind = HARD;
     else k->kind = SOLID;
     if (listed(LIST_TORCH, s, n)) k->flags |= IS_TORCH;
+    if (k->kind == SOLID ? !ends(s, n, "door") && !ends(s, n, "button") && !ends(s, n, "gate") && !listed("lever", s, n) : listed("bedrock barrier reinforced_deepslate", s, n)) k->flags |= IS_PLAIN;
     if (listed(LIST_FALLING, s, n) || ends(s, n, "concrete_powder")) k->flags |= IS_FALLING;
     if (k->kind != SOLID) return;
     for (int i = 0; i < W_XRAY; i++) if ((g_want >> i & 1) && ends(s, n, g_ores[i])) k->flags |= IS_WANTED;
@@ -246,11 +257,11 @@ static float slow_here(void) {
     float *state = (float *)PTR(g_lp, OFF_STATE), slow = has(g_lp, MC_ON_GROUND) ? 1.0f : 5.0f;
     return look(down(state[0]), down(state[1]), down(state[2]))->kind == WATER ? slow * 5.0f : slow;
 }
-static int g_head_wet;
-static float slow_at(int x, int y, int z) {
+static int g_head_wet, g_under;                                              /* g_under: ticks it has been without air */
+static float slow_at(int x, int y, int z, int built) {
     g_head_wet = look(x, y + 1, z)->kind == WATER;
     int under = look(x, y - 1, z)->kind;
-    return (under == SOLID || under == HARD ? 1.0f : 5.0f) * (g_head_wet ? 5.0f : 1.0f);
+    return (built || under == SOLID || under == HARD ? 1.0f : 5.0f) * (g_head_wet ? 5.0f : 1.0f);
 }
 
 /* The tool on the hotbar that breaks it fastest, and how many ticks that takes. */
@@ -282,6 +293,7 @@ static void ask_tools_again(void) { for (int i = 0; i < KNOWN; i++) g_brain->kno
 
 #define WALK        4.6f             /* ticks for one block on foot */
 #define SWIM        9.0f
+#define DIVE        6.5f             /* straight up or down in water */
 #define AIM         7.0f             /* turning to a block and starting on it */
 
 /* How many ticks opening this block takes. Never next to lava; next to water only for a bot that may swim. */
@@ -338,7 +350,32 @@ static int heap_take(Brain *b) {
     return first;
 }
 
-static float left_to_go(Brain *b, int x, int y, int z) { return b->dig_goal == 3 ? 0.0f : WALK * (float)(whole(x - b->goal.x) + whole(z - b->goal.z)) + (b->goal.y > y ? WALK : 2.0f) * (float)whole(y - b->goal.y); }
+static float apart(Cell to, int x, int y, int z) {
+    return WALK * (float)(whole(x - to.x) + whole(z - to.z)) + (to.y > y ? WALK : 2.0f) * (float)whole(y - to.y);
+}
+static float left_to_go(Brain *b, int x, int y, int z) {
+    if (b->dig_goal == 3) return 0.0f;
+    if (b->dig_goal != 4) return apart(b->goal, x, y, z);
+    float least = 1e9f;
+    for (int i = 0; i < b->goal_count; i++) { float v = apart(b->goals[i], x, y, z); if (v < least) least = v; }
+    return least;
+}
+
+/* Places where it got stuck: not that way again for a while. */
+#define AVOIDED     16
+static struct { Cell at; int until; } g_avoid[AVOIDED];
+static int g_avoids, g_now;
+static void avoid(Cell c, int ticks) {
+    int i = g_avoids++ % AVOIDED;
+    g_avoid[i].at = c;
+    g_avoid[i].until = g_now + ticks;
+}
+static int avoided(int x, int y, int z) {
+    for (int i = 0; i < AVOIDED && i < g_avoids; i++) if (g_avoid[i].until > g_now && g_avoid[i].at.x == x && g_avoid[i].at.y == y && g_avoid[i].at.z == z) return 1;
+    return 0;
+}
+static float g_breath;                                                       /* ticks without air when it gets to the place that is looked at */
+static int g_built;                                                          /* the place that is looked at gets a floor put under it */
 
 #define ARRIVED     0xFFFFFFFFu      /* not a place: the wanted block, dug */
 static void put_node(Brain *b, int from, uint32_t key, float cost, float left) {
@@ -359,12 +396,16 @@ static void put_node(Brain *b, int from, uint32_t key, float cost, float left) {
     }
     b->node[i].from = (uint16_t)(from + 1);
     b->node[i].cost = cost;
+    b->node[i].built = (uint8_t)g_built;
+    b->node[i].breath = g_breath;
     b->node[i].guess = cost + left * b->eager;
     heap_up(b, b->place[i]);
 }
 
 static void consider(Brain *b, int from, int x, int y, int z, float cost) {
-    if (cost >= NEVER || whole(x - b->start.x) > SPAN || whole(z - b->start.z) > SPAN || y < -63 || y > 317) return;
+    if (cost >= NEVER || whole(x - b->start.x) > SPAN || whole(z - b->start.z) > SPAN || y < -63 || y > 317 || (from >= 0 && g_avoids && avoided(x, y, z))) return;
+    if (from >= 0) g_breath = look(x, y + 1, z)->kind == WATER ? b->node[from].breath + cost : 0.0f;
+    if (g_breath > 220.0f && b->dig_goal != 3) return;                       /* it would not come up again */
     put_node(b, from, key_of(b, x, y, z), cost + (from < 0 ? 0.0f : b->node[from].cost), left_to_go(b, x, y, z));
 }
 
@@ -376,6 +417,9 @@ static int in_reach(int x, int y, int z, Cell t) {
 }
 
 static void plan_pass(Brain *b, int pass) {
+    b->spent = 0;
+    g_built = 0;
+    g_breath = look(b->start.x, b->start.y + 1, b->start.z)->kind == WATER ? (float)g_under : 0.0f;
     memset(b->slot, 0, sizeof b->slot);
     b->nodes = b->open = 0;
     b->pass = pass;
@@ -386,7 +430,7 @@ static void plan_pass(Brain *b, int pass) {
 static void plan_begin(Brain *b, Cell from, Cell to, int dig) {
     b->start = from; b->goal = to; b->dig_goal = dig;
     b->steps = b->first_steps = 0;
-    b->quick = 0;
+    b->quick = b->no_build = 0;
     b->limit = NEVER;
     plan_pass(b, 0);
 }
@@ -399,16 +443,68 @@ static void plan_quick(Brain *b, Cell from, Cell to, int air) {
     plan_pass(b, 0);
 }
 
+/* To whichever of some blocks is quickest to get. */
+static void plan_any(Brain *b, Cell from) {
+    b->no_build = 0;
+    b->start = from; b->goal = b->goals[0]; b->dig_goal = 4;
+    b->steps = b->first_steps = b->quick = 0;
+    b->limit = NEVER;
+    plan_pass(b, 0);
+}
+
+/* From a place under water back to air: straight up if that is open, or else as it came. */
+static float way_up(int x, int y, int z, float came) {
+    int deep = 1;
+    while (deep < 40 && look(x, y + 1 + deep, z)->kind == WATER) deep++;
+    float up = DIVE * (float)deep;
+    return up < came && open_cell(look(x, y + 1 + deep, z)) ? up : came;
+}
+
 static int is_goal(Brain *b, int x, int y, int z) {
     if (b->dig_goal == 3) return open_cell(look(x, y + 1, z));               /* anywhere the head is in air */
     int flat = whole(x - b->goal.x) + whole(z - b->goal.z), up = b->goal.y - y;
+    if (b->dig_goal == 5) return !flat && (up == 0 || up == 1);              /* right there */
+    if (b->dig_goal == 6) return flat <= 4 && whole(up) <= 3;                /* about there */
     return b->dig_goal == 2 ? flat <= 1 && (up == 0 || (up == 1 && !flat)) : flat <= 1 && whole(up) <= 1;
+}
+
+/* The wanted block that is quickest to dig from here; -1 = none in reach. */
+static int reach_any(Brain *b, int x, int y, int z, float *cost) {
+    int best = -1, n = b->dig_goal == 4 ? b->goal_count : 1;
+    *cost = NEVER;
+    for (int i = 0; i < n; i++) {
+        Cell g = b->dig_goal == 4 ? b->goals[i] : b->goal;
+        if (!in_reach(x, y, z, g)) continue;
+        float dig = cost_to_dig(g.x, g.y, g.z, look_at_cell(g));
+        if (dig < *cost) { *cost = dig; best = i; }
+    }
+    return best;
+}
+
+/* What has to be built to get from a to b: 0 = nothing, 1 = a floor to step on, 2 = a block under its own feet. */
+static int to_build(Cell a, Cell b, Cell *where) {
+    Known *floor = look(b.x, b.y - 1, b.z);
+    where->x = b.x; where->y = b.y - 1; where->z = b.z;
+    if (a.x == b.x && a.z == b.z) return b.y == a.y + 1 && look_at_cell(a)->kind != WATER && !holds(floor) ? 2 : 0;
+    return a.y == b.y && !holds(floor) && !(floor->kind == WATER && g_may_swim) && look_at_cell(b)->kind != WATER ? 1 : 0;
 }
 
 /* Both passes are done, or the second ran out of room: the best way there is. */
 static int plan_end(Brain *b) {
     if (!b->first_steps) return -1;
+    int build = 0;
+    Cell w;
+    for (int i = 0; i + 1 < b->first_steps; i++) build += to_build(b->first[i], b->first[i + 1], &w) != 0;
+    if (build > g_have) {                                                    /* not enough blocks for that: a way without */
+        b->no_build = 1;
+        b->first_steps = 0;
+        b->limit = NEVER;
+        plan_pass(b, 0);
+        return 0;
+    }
     b->steps = b->first_steps;
+    b->cost = b->limit;
+    b->goal = b->first_goal;
     for (int i = 0; i < b->steps; i++) b->path[i] = b->first[i];
     return 1;
 }
@@ -417,17 +513,24 @@ static int plan_end(Brain *b) {
 static int plan_some(Brain *b, int most) {
     static const int8_t side[4][2] = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
     while (most--) {
-        if (!b->open || b->nodes >= NODES) return g_slow = 1.0f, g_head_wet = 0, plan_end(b);
+        if (!b->open || b->nodes >= (b->pass ? NODES / 2 : NODES)) return g_slow = 1.0f, g_head_wet = 0, plan_end(b);
         int i = heap_take(b);
         Node *me = &b->node[i];
         me->closed = 1;
         Cell c = me->key == ARRIVED ? b->goal : cell_of(b, me->key);
         int x = c.x, y = c.y, z = c.z;
-        if (me->key == ARRIVED || (b->dig_goal != 1 && is_goal(b, x, y, z))) {
+        if (me->key == ARRIVED || (b->dig_goal != 1 && b->dig_goal != 4 && is_goal(b, x, y, z))) {
             int n = 0, last = me->key == ARRIVED ? me->from : i + 1;
             for (int at = last; at; at = b->node[at - 1].from) n++;
             if (n <= LONGEST) {
                 b->first_steps = n;
+                b->first_goal = b->goal;
+                if (me->key == ARRIVED && b->dig_goal == 4) {
+                    Cell at = cell_of(b, b->node[last - 1].key);
+                    float dig;
+                    int which = (g_slow = slow_at(at.x, at.y, at.z, b->node[last - 1].built), reach_any(b, at.x, at.y, at.z, &dig));
+                    if (which >= 0) b->first_goal = b->goals[which];
+                }
                 b->limit = me->cost;
                 for (int at = last; at; at = b->node[at - 1].from) b->first[--n] = cell_of(b, b->node[at - 1].key);
             }
@@ -435,10 +538,13 @@ static int plan_some(Brain *b, int most) {
             plan_pass(b, 1);                                                 /* a way is known; is there a faster one? */
             continue;
         }
-        g_slow = slow_at(x, y, z);
-        if (b->dig_goal == 1 && in_reach(x, y, z, b->goal)) {
-            float dig = cost_to_dig(b->goal.x, b->goal.y, b->goal.z, look_at_cell(b->goal));
-            if (dig < NEVER) put_node(b, i, ARRIVED, me->cost + dig, 0.0f);
+        int built = me->built, may_build = g_have > 0 && !b->no_build && (built || (look(x, y - 1, z)->flags & IS_PLAIN));
+        g_slow = slow_at(x, y, z, built);
+        g_built = 0;
+        if (b->dig_goal == 1 || b->dig_goal == 4) {
+            float dig;
+            /* a place under water has to be left again too */
+            if (reach_any(b, x, y, z, &dig) >= 0 && (me->breath <= 0.0f || me->breath + dig + way_up(x, y, z, me->breath) < 265.0f)) put_node(b, i, ARRIVED, me->cost + dig, 0.0f);
         }
         int in_water = look(x, y, z)->kind == WATER;
         float roof = -1.0f;
@@ -447,6 +553,11 @@ static int plan_some(Brain *b, int most) {
             Known *floor = look(nx, y - 1, nz), *feet = look(nx, y, nz);
             float level = cost_to_enter(nx, y, nz), head = cost_to_enter(nx, y + 1, nz);
             if (level + head < NEVER) {
+                if (may_build && !holds(floor) && (floor->kind == AIR || floor->kind == LAVA || (floor->kind == WATER && !g_may_swim))) {      /* put a floor there */
+                    g_built = 1;
+                    consider(b, i, nx, y, nz, WALK + 10.0f + level + head + (floor->kind == LAVA ? 25.0f : 0.0f));
+                    g_built = 0;
+                }
                 if (holds(floor)) {
                     consider(b, i, nx, y, nz, (feet->kind == WATER ? SWIM : WALK) + level + head);
                     if (floor->kind == SOLID && holds(look(nx, y - 2, nz))) {                       /* a step down, dug */
@@ -469,15 +580,21 @@ static int plan_some(Brain *b, int most) {
                 if (up < NEVER) consider(b, i, nx, y + 1, nz, WALK + 3.0f + up);
             }
         }
+        if (may_build && !in_water) {                                         /* up on a block under its own feet */
+            if (roof < 0.0f) roof = cost_to_enter(x, y + 2, z);
+            g_built = 1;
+            if (roof < NEVER) consider(b, i, x, y + 1, z, 16.0f + roof);
+            g_built = 0;
+        }
         Known *below = look(x, y - 1, z);
         if (below->kind == SOLID && lands(look(x, y - 2, z))) {
             float dig = cost_to_dig(x, y - 1, z, below);
             if (dig < NEVER) consider(b, i, x, y - 1, z, 3.0f + dig);
         }
-        if (g_may_swim && below->kind == WATER) consider(b, i, x, y - 1, z, SWIM);
+        if (g_may_swim && below->kind == WATER) consider(b, i, x, y - 1, z, DIVE);
         if (in_water && g_may_swim) {
             Known *above = look(x, y + 2, z);
-            if (above->kind == WATER || open_cell(above)) consider(b, i, x, y + 1, z, SWIM);
+            if (above->kind == WATER || open_cell(above)) consider(b, i, x, y + 1, z, DIVE);
         }
     }
     g_slow = 1.0f;
@@ -527,8 +644,8 @@ static float face(uint8_t *lp, float x, float y, float z) {
     else g_look.to_yaw = g_look.yaw;
     g_look.to_pitch = between(-turn_of(dy, flat), -89.0f, 89.0f);
     float a = wrapped(g_look.to_yaw - g_look.yaw), b = g_look.to_pitch - g_look.pitch;
-    g_look.yaw = wrapped(g_look.yaw + between(a, -50.0f, 50.0f));
-    g_look.pitch += between(b, -40.0f, 40.0f);
+    g_look.yaw = wrapped(g_look.yaw + between(a, -90.0f, 90.0f));
+    g_look.pitch += between(b, -60.0f, 60.0f);
     g_look.ticks = 4;
     float left = size_of(wrapped(g_look.to_yaw - g_look.yaw)) + size_of(g_look.to_pitch - g_look.pitch);
     return left;
@@ -550,6 +667,10 @@ static float face(uint8_t *lp, float x, float y, float z) {
 #define XB_LEVEL      0x78u
 #define XB_HEALTH     0x7Cu
 #define XB_MENUS      0x80u
+#define XB_BUILD      0x81u
+#define XB_SHELTER    0x82u
+#define XB_JUNK       0x83u
+#define XB_KEEP       0x84u
 
 enum { SEARCH, PLAN, GO, DIG, COLLECT, WAIT };
 #define FINDS       96
@@ -562,17 +683,23 @@ __attribute__((section(".data"))) static struct {
     Cell target, me;
     int has_target;
     Cell find[FINDS];
-    int finds, r, dx, dy, dz, first, done;                                   /* the search: shells around `middle` */
-    Cell middle;
+    int finds, done; 
     Shunned shun[SHUNNED];
     Cell home;                                                               /* where you turned it on */
     int at_home, went_back;
     int vein, vein_of;                                                       /* how much of the vein is left, and how big it was */
     int bag, got, quiet;                                                     /* wanted things in the inventory, picked up so far; ticks since the last one */
     int idle, retried;
+    int owed, broke_at, rescued, nothing, lost, close, exact, note;          /* pickups: how many are not confirmed yet, and what was tried */
+    int built, began, taken, seen_on;
+    int throwing, thrown, throw_wait;                                        /* making room */
+    int legs, failed[8];                                                     /* exploring: how far it got, and which ways did not work */
+    float seen_at[3];
     int going;                                                               /* it is on its way to something it dropped */
     int settle, paused_told, away;                                           /* settle: something is still falling */
     int64_t clock;
+    int wet_steps;                                                           /* how many places it went through since it had air */
+    Cell was_at;
     Cell last_air;                                                           /* where it could breathe last */
     int to_air;                                                              /* 1 = planning the way to air, 2 = on it, 3 = straight up */
     float level;                                                             /* the height to keep in water */
@@ -582,7 +709,7 @@ __attribute__((section(".data"))) static struct {
 } g_bot = {.status = "Starting", .way = -1};
 
 #define DROPS       24
-typedef struct { uint8_t *actor; uint32_t id; int until; } Drop;
+typedef struct { uint8_t *actor; uint32_t id; int until, wait, tries; float last[3]; } Drop;             /* wait: not before then again */
 #define SPOTS       8
 static struct {
     Drop it[DROPS]; int n, at;
@@ -594,8 +721,10 @@ static void drops_forget(void) {
     g_drops.at = -1;
     for (int i = 0; i < SPOTS; i++) g_drops.spot[i].until = 0;
 }
-static struct { Cell at; int tries, wait, told; } g_torch;
+static struct { Cell at; int tries, wait, told; } g_torch, g_put;
 static struct { Cell at, broke; int on, ticks, limit, again, still; float share, best; } g_dig;    /* broke, again: a block that keeps coming back */
+static struct { Cell find[FINDS], middle; int finds, r, dx, dy, dz, first, on, whole, done_at; } g_scan;      /* whole: 1 = it found some and stopped there, 2 = it looked through everything */
+static void scan_reset(void) { g_scan.on = g_scan.whole = 0; }
 static struct { float x, z; int on, jump, dive; } g_walk;
 static struct { int wait, busy, rest, shot, after, hunt, fails; Cell prey; } g_mob;     /* hunt: 1 = planning the way to it, 2 = on it */
 
@@ -609,6 +738,10 @@ static void dig_stop(uint8_t *gm) {
     g_dig.share = 0.0f;
 }
 
+#define BEEN        64
+static struct { Cell at[BEEN]; int n; } g_been;
+static void g_been_reset(void) { g_been.n = 0; }
+
 static void bot_stop(void *self) {
     (void)self;
     uint8_t *lp = local_player();
@@ -620,6 +753,13 @@ static void bot_stop(void *self) {
     g_bot.state = SEARCH;
     g_bot.finds = g_bot.shuns = g_bot.done = g_bot.mined = g_bot.manual = g_bot.under = g_bot.has_target = g_bot.rest = g_bot.begin = g_bot.gasp = g_bot.dives = g_bot.at_home = g_bot.went_back = 0;
     g_bot.idle = g_bot.retried = g_bot.to_air = 0;
+    g_bot.owed = g_bot.rescued = g_bot.nothing = g_bot.lost = g_bot.close = g_bot.exact = g_bot.note = g_bot.built = g_bot.taken = 0;
+    g_bot.throwing = g_bot.thrown = g_bot.throw_wait = g_bot.legs = 0;
+    for (int i = 0; i < 8; i++) g_bot.failed[i] = 0;
+    g_been_reset();
+    g_bot.began = g_bot.now;
+    g_avoids = 0;
+    scan_reset();
     g_bot.going = g_bot.got = g_bot.vein = g_bot.vein_of = g_bot.settle = g_bot.quiet = g_bot.away = g_bot.paused_told = 0;
     g_bot.clock = 0;
     g_bot.bag = -1;
@@ -674,7 +814,7 @@ static int dig(uint8_t *lp, uint8_t *gm, Cell c) {
         g_dig.again = same_cell(g_dig.broke, c) ? g_dig.again + 1 : 1;
         g_dig.broke = c;
     }
-    if (++g_dig.ticks > g_dig.limit || g_dig.still > 60) { dig_stop(gm); g_dig.ticks = g_dig.still = 0; g_dig.best = 0.0f; return -1; }
+    if (++g_dig.ticks > g_dig.limit || g_dig.still > 25) { dig_stop(gm); g_dig.ticks = g_dig.still = 0; g_dig.best = 0.0f; return -1; }
     return 1;
 }
 
@@ -750,6 +890,88 @@ static int stop_falling(uint8_t *lp, uint8_t *gm, const float *box, Cell a, Cell
     return 1;
 }
 
+
+/* Ordinary blocks on the hotbar: where, and how many in all. */
+static int block_slot(uint8_t *lp, Hotbar *h, int *count) {
+    int best = -1, most = 0;
+    *count = 0;
+    if (!hotbar(lp, h)) return -1;
+    for (int i = 0; i < 9; i++) {
+        uint64_t n;
+        uint8_t *stack = stack_in(h, i), *item = item_of(stack);
+        const char *s = item ? item_name(item, &n) : 0;
+        if (!s) continue;
+        for (uint64_t k = 0; k < n; k++) if (s[k] == ':') { s += k + 1; n -= k + 1; break; }
+        if (!listed(LIST_BLOCKS, s, n) && !ends(s, n, "_planks") && !ends(s, n, "_wool") && !ends(s, n, "_concrete")) continue;
+        int have = U8(stack, 0x22);
+        *count += have;
+        if (have > most) { most = have; best = i; }
+    }
+    return best;
+}
+
+/* Puts a block into a place, against one next to it. 1 = busy with it, 0 = it is there, -1 = it does not work. */
+static int put_block(uint8_t *lp, uint8_t *gm, Cell into, Cell on) {
+    if (holds(look_at_cell(into))) return 0;
+    if (!same_cell(g_put.at, into)) { g_put.at = into; g_put.tries = g_put.wait = 0; }
+    int dx = into.x - on.x, dy = into.y - on.y, dz = into.z - on.z;
+    uint8_t side = dy > 0 ? 1 : dy < 0 ? 0 : dz > 0 ? 3 : dz < 0 ? 2 : dx > 0 ? 5 : 4;
+    float off = face(lp, (float)on.x + 0.5f + (float)dx * 0.5f, (float)on.y + 0.5f + (float)dy * 0.5f, (float)on.z + 0.5f + (float)dz * 0.5f);
+    if (g_put.wait > 0) { g_put.wait--; return 1; }
+    if (g_put.tries >= 6) { g_put.tries = 0; return -1; }
+    Hotbar h;
+    int count, slot = block_slot(lp, &h, &count);
+    if (slot < 0) return -1;
+    if (I32(h.supplies, 0x10) != slot) select_slot(&h, slot);
+    if (off > 40.0f) return 1;
+    typedef uint64_t (*build_fn)(void *, const int32_t *, uint8_t, uint32_t, uint8_t);
+    int32_t at[3] = {on.x, on.y, on.z};
+    (*(build_fn *)(*(uint8_t **)gm + ROOMY(VT_BUILD)))(gm, at, side, 0, 0);
+    (*(void (***)(void *, uint8_t, int))lp)[VT_SWING / 8](lp, 4, 0);
+    if (!g_put.tries) g_bot.built++;
+    g_put.tries++;
+    g_put.wait = 3;
+    return 1;
+}
+
+/* A floor over a hole or lava, or a block under its own feet. 1 = busy, 0 = nothing to build, -1 = it does not work. */
+static int build_step(uint8_t *lp, uint8_t *gm, const float *box, Cell a, Cell n) {
+    Cell w;
+    int what = to_build(a, n, &w), r;
+    if (!what) return 0;
+    if (!U8(g_self, XB_BUILD)) return -1;
+    if (walk_to(box, a) < 0.2f) stand();
+    Cell under = {a.x, a.y - 1, a.z};
+    if (what == 1) {
+        g_bot.status = look_at_cell(w)->kind == LAVA ? "Bridging lava" : "Building a bridge";
+        r = put_block(lp, gm, w, under);
+    } else {
+        g_bot.status = "Building up";
+        r = 1;
+        if (box[1] > (float)a.y + 1.0f) r = put_block(lp, gm, w, under);      /* it is in the air: now there is room under it */
+        else if (has(lp, MC_ON_GROUND)) g_walk.jump = 1;
+        face(lp, (float)a.x + 0.5f, (float)a.y - 0.5f, (float)a.z + 0.5f);
+        if (++g_bot.stuck > 60) r = -1;
+    }
+    if (what == 1) g_bot.stuck = 0;
+    return r;
+}
+
+/* Walls around itself for a rest: feet first, then the head. 1 = still busy. */
+static int shelter(uint8_t *lp, uint8_t *gm, const float *box) {
+    static const int8_t side[4][2] = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
+    if (!U8(g_self, XB_SHELTER) || !g_have || has(lp, MC_IN_WATER) || !has(lp, MC_ON_GROUND)) return 0;
+    for (int i = 0; i < 8; i++) {
+        Cell in = {g_bot.me.x + side[i & 3][0], g_bot.me.y + (i > 3), g_bot.me.z + side[i & 3][1]}, on = {in.x, in.y - 1, in.z};
+        if (!open_cell(look_at_cell(in)) || !(look_at_cell(on)->flags & IS_PLAIN) || !holds(look_at_cell(on)) || avoided(in.x, in.y, in.z)) continue;
+        if (walk_to(box, g_bot.me) < 0.15f) stand();                          /* the middle, so that nothing of it is in the way */
+        int r = put_block(lp, gm, in, on);
+        if (r < 0) { avoid(in, 100); continue; }
+        if (r) return 1;
+    }
+    return 0;
+}
+
 /* One tick along the way. 1 = arrived, 0 = on it, -1 = the way is no good any more. */
 static int follow(uint8_t *lp, uint8_t *gm, Brain *b, float *box) {
     int wet = has(lp, MC_IN_WATER);
@@ -759,6 +981,14 @@ static int follow(uint8_t *lp, uint8_t *gm, Brain *b, float *box) {
         Cell n = b->path[g_bot.step + 1];
         float dx = (float)n.x + 0.5f - mx, dz = (float)n.z + 0.5f - mz;
         if (g_bot.me.x != n.x || g_bot.me.z != n.z || dx * dx + dz * dz > 0.09f || !(g_bot.me.y == n.y || (wet && whole(g_bot.me.y - n.y) <= 1))) break;
+        Cell w;
+        if (to_build(b->path[g_bot.step], n, &w)) break;                      /* not before there is something to stand on */
+        if (g_bot.me.y != n.y) {                                              /* in water it may be a little off, but not with a block in between */
+            Cell in[8];
+            int shut = 0;
+            for (int k = needed(b->path[g_bot.step], n, in) - 1; k >= 0; k--) shut |= look_at_cell(in[k])->kind == SOLID;
+            if (shut) break;
+        }
         g_bot.step++;
         g_bot.stuck = 0;
         g_bot.near = 1e9f;
@@ -783,6 +1013,7 @@ static int follow(uint8_t *lp, uint8_t *gm, Brain *b, float *box) {
         int r = dig(lp, gm, open[i]);
         g_bot.status = "Digging";
         g_bot.stuck = 0;
+        if (r < 0) avoid(n, 600);
         return r < 0 ? -1 : 0;
     }
     if (g_dig.on) dig_stop(gm);
@@ -793,6 +1024,9 @@ static int follow(uint8_t *lp, uint8_t *gm, Brain *b, float *box) {
         g_bot.status = "Waiting for it to fall";
         return 0;
     }
+    int building = build_step(lp, gm, box, a, n);
+    if (building < 0) { avoid(n, 600); return -1; }
+    if (building) return 0;
     for (int k = 1; k <= 4; k++) {                                           /* what is below may have changed */
         Known *under = look(n.x, n.y - k, n.z);
         if (under->kind == LAVA || (under->kind == BAD && k == 1)) return -1;
@@ -800,13 +1034,15 @@ static int follow(uint8_t *lp, uint8_t *gm, Brain *b, float *box) {
         if (k == 4) return -1;
     }
     float far = walk_to(box, n);
+    int above = wet && box[1] > (float)(a.y > n.y ? a.y : n.y) + 0.6f && look(g_bot.me.x, g_bot.me.y - 1, g_bot.me.z)->kind == WATER;
+    if (above && !far_a) walk_to(box, a);                                    /* down to its height first, then across */
     face(lp, (float)n.x + 0.5f, (float)n.y + 1.62f, (float)n.z + 0.5f);
-    if (wet) { g_walk.jump = (float)n.y + 0.1f > box[1]; g_walk.dive = n.y < a.y && box[1] > (float)n.y + 0.15f; }
+    if (wet) { g_walk.jump = (float)n.y + 0.1f > box[1]; g_walk.dive = above || (n.y < a.y && box[1] > (float)n.y + 0.15f); }
     else if (n.y > a.y && has(lp, MC_ON_GROUND) && far < 1.35f && box[1] < (float)n.y - 0.1f) g_walk.jump = 1;
     g_bot.status = wet ? "Swimming" : "On the way";
     float dy = size_of(box[1] - (float)n.y);
     if (far + dy < g_bot.near - 0.03f) { g_bot.near = far + dy; g_bot.stuck = 0; }
-    else if (++g_bot.stuck > (wet ? 80 : 45)) return -1;
+    else if (++g_bot.stuck > (wet ? 60 : 22)) { avoid(n, 400); return -1; }
     return 0;
 }
 
@@ -821,57 +1057,104 @@ static int shunned(Cell c) {
     return 0;
 }
 
-/* Looks through shells around the player, nearest first. 1 when it is through, or has found enough. */
-static int search_some(int most, int range) {
-    if (g_bot.r < 0) {
-        g_bot.middle = g_bot.me;
-        g_bot.r = 0; g_bot.dx = g_bot.dy = g_bot.dz = 0;
-        g_bot.finds = 0; g_bot.first = -1;
+/* Takes as many steps as fit into some milliseconds of this tick. */
+static int64_t g_tick_ms;
+static int in_time(int ms) { return now_ms() - g_tick_ms < ms; }
+
+/* The search: shells around where it began, nearest first. It goes on while the bot digs, so the next one is known in time. */
+static int scan_some(int most, int range) {
+    if (!g_scan.on) {
+        g_scan.on = 1;
+        g_scan.middle = g_bot.me;
+        g_scan.r = g_scan.dx = g_scan.dy = g_scan.dz = g_scan.finds = 0;
+        g_scan.first = -1;
     }
     while (most-- > 0) {
-        int r = g_bot.r;
-        Cell c = {g_bot.middle.x + g_bot.dx, g_bot.middle.y + g_bot.dy, g_bot.middle.z + g_bot.dz};
-        if (c.y > -64 && c.y < 320 && (look_at_cell(c)->flags & IS_WANTED) && !shunned(c) && g_bot.finds < FINDS) {
-            g_bot.find[g_bot.finds++] = c;
-            if (g_bot.first < 0) g_bot.first = r;
+        int r = g_scan.r;
+        Cell c = {g_scan.middle.x + g_scan.dx, g_scan.middle.y + g_scan.dy, g_scan.middle.z + g_scan.dz};
+        if (c.y > -64 && c.y < 320 && (look_at_cell(c)->flags & IS_WANTED) && g_scan.finds < FINDS && !shunned(c)) {
+            g_scan.find[g_scan.finds++] = c;
+            if (g_scan.first < 0) g_scan.first = r;
         }
-        int edge = whole(g_bot.dx) == r || whole(g_bot.dy) == r;
-        g_bot.dz += edge || !r ? 1 : 2 * r;                                  /* only the shell, not what is inside */
-        if (g_bot.dz <= r) continue;
-        g_bot.dz = -r;
-        if (++g_bot.dy <= r) continue;
-        g_bot.dy = -r;
-        if (++g_bot.dx <= r) continue;
-        if (r >= range || (g_bot.first >= 0 && r >= g_bot.first + 3) || g_bot.finds >= FINDS) { g_bot.r = -1; return 1; }
-        g_bot.r = r + 1;
-        g_bot.dx = g_bot.dy = g_bot.dz = -(r + 1);
+        int edge = whole(g_scan.dx) == r || whole(g_scan.dy) == r;
+        g_scan.dz += edge || !r ? 1 : 2 * r;                                 /* only the shell, not what is inside */
+        if (g_scan.dz <= r) continue;
+        g_scan.dz = -r;
+        if (++g_scan.dy <= r) continue;
+        g_scan.dy = -r;
+        if (++g_scan.dx <= r) continue;
+        if (r >= range || (g_scan.first >= 0 && r >= g_scan.first + 5) || g_scan.finds >= FINDS) {
+            g_scan.on = 0;
+            g_scan.done_at = g_bot.now;
+            g_scan.whole = r >= range ? 2 : 1;
+            for (int i = 0; i < g_scan.finds; i++) g_bot.find[i] = g_scan.find[i];
+            g_bot.finds = g_scan.finds;
+            return 1;
+        }
+        g_scan.r = r + 1;
+        g_scan.dx = g_scan.dy = g_scan.dz = -(r + 1);
+    }
+    return 0;
+}
+static int scan_far(void) { return whole(g_scan.middle.x - g_bot.me.x) + whole(g_scan.middle.y - g_bot.me.y) + whole(g_scan.middle.z - g_bot.me.z); }
+
+static void name_target(void) {
+    uint64_t n;
+    const char *s = block_name(look_at_cell(g_bot.target)->block, &n);
+    if (s) pretty(g_bot.name, sizeof g_bot.name, s, n);
+}
+
+/* Could the body ever be in a place from which this can be dug? Tells what lava has closed in, without a long search. */
+static int touchable(Cell c) {
+    static const int8_t at[10][3] = {{1, 0, 0}, {-1, 0, 0}, {0, 0, 1}, {0, 0, -1}, {1, -1, 0}, {-1, -1, 0}, {0, -1, 1}, {0, -1, -1}, {0, 1, 0}, {0, -2, 0}};
+    for (int i = 0; i < 10; i++) {
+        int x = c.x + at[i][0], y = c.y + at[i][1], z = c.z + at[i][2];
+        if (cost_to_enter(x, y, z) < NEVER && cost_to_enter(x, y + 1, z) < NEVER) return 1;
     }
     return 0;
 }
 
-/* The nearest find that is still there. Up and down counts more: that is slower to dig. */
-static int pick_target(void) {
-    int best = -1, least = 1 << 30;
+/* The finds that are worth a way, nearest first; the planner picks the quickest of them. */
+static int pick_goals(Brain *b) {
+    float far[GOALS];
+    b->goal_count = 0;
     for (int i = 0; i < g_bot.finds; i++) {
         Cell c = g_bot.find[i];
         Known *k = look_at_cell(c);
-        if (!(k->flags & IS_WANTED) || shunned(c)) { g_bot.find[i--] = g_bot.find[--g_bot.finds]; continue; }
-        if (cost_to_dig(c.x, c.y, c.z, k) >= NEVER) { shun(c, 2400); g_bot.find[i--] = g_bot.find[--g_bot.finds]; continue; }
-        int far = whole(c.x - g_bot.me.x) + whole(c.z - g_bot.me.z) + 2 * whole(c.y - g_bot.me.y);
-        if (far < least) { least = far; best = i; }
+        if (!(k->flags & IS_WANTED)) { g_bot.find[i--] = g_bot.find[--g_bot.finds]; continue; }
+        if (shunned(c)) continue;
+        if (cost_to_dig(c.x, c.y, c.z, k) >= NEVER || !touchable(c)) { shun(c, 2400); continue; }
+        float v = apart(c, g_bot.me.x, g_bot.me.y, g_bot.me.z);
+        if (b->goal_count == GOALS && v >= far[GOALS - 1]) continue;
+        int n = b->goal_count < GOALS ? b->goal_count++ : GOALS - 1;
+        for (; n > 0 && far[n - 1] > v; n--) { far[n] = far[n - 1]; b->goals[n] = b->goals[n - 1]; }
+        far[n] = v; b->goals[n] = c;
     }
-    if (best < 0) return 0;
-    g_bot.target = g_bot.find[best];
-    g_bot.has_target = 1;
-    uint64_t n;
-    const char *s = block_name(look_at_cell(g_bot.target)->block, &n);
-    if (s) pretty(g_bot.name, sizeof g_bot.name, s, n);
-    return 1;
+    return b->goal_count;
 }
 
 /* ---- picking up what it mined --------------------------------------------------------------------------------------- */
 
 static const char LIST_LOOT[] = "diamond ancient_debris emerald raw_gold gold_nugget raw_iron redstone lapis_lazuli coal raw_copper quartz";
+
+/* Is this what the ores give (or on your Xray list)? */
+static int is_loot(uint8_t *item) {
+    uint64_t n;
+    const char *s = item ? item_name(item, &n) : 0;
+    if (!s) return 0;
+    for (uint64_t k = 0; k < n; k++) if (s[k] == ':') { s += k + 1; n -= k + 1; break; }
+    return listed(LIST_LOOT, s, n) || ends(s, n, "_ore") || ((g_want >> W_XRAY & 1) && on_xray_list(s, n));
+}
+
+/* Surely something else, like the stone it dug through? What cannot be read is not junk. With your own Xray list
+   anything may be wanted, so then nothing is. */
+#define ITEM_STACK    0x3E8u
+static int is_junk(uint8_t *actor) {
+    if ((g_want >> W_XRAY & 1) || !readable(actor + ITEM_STACK, 0x28)) return 0;
+    uint8_t *item = item_of(actor + ITEM_STACK);
+    uint64_t n;
+    return item && item_name(item, &n) && !is_loot(item);
+}
 
 /* How many of the things it is after are in the inventory; -1 when that cannot be seen. */
 static int in_bag(uint8_t *lp) {
@@ -879,14 +1162,44 @@ static int in_bag(uint8_t *lp) {
     int sum = 0;
     if (!hotbar(lp, &h)) return -1;
     for (int i = 0; i < 36; i++) {
-        uint64_t n;
-        uint8_t *stack = stack_in(&h, i), *item = item_of(stack);
-        const char *s = item ? item_name(item, &n) : 0;
-        if (!s) continue;
-        for (uint64_t k = 0; k < n; k++) if (s[k] == ':') { s += k + 1; n -= k + 1; break; }
-        if (listed(LIST_LOOT, s, n) || ends(s, n, "_ore") || ((g_want >> W_XRAY & 1) && on_xray_list(s, n))) sum += U8(stack, 0x22);
+        uint8_t *stack = stack_in(&h, i);
+        if (is_loot(item_of(stack))) sum += U8(stack, 0x22);
     }
     return sum;
+}
+
+/* What nobody needs. Blocks it can build with are junk too, beyond what it keeps. */
+static const char LIST_JUNK[] = "gravel sand red_sand flint clay_ball rotten_flesh poisonous_potato spider_eye pointed_dripstone dripstone_block moss_block smooth_basalt magma";
+
+typedef struct { int empty, room, junk, junk_count; } Bag;                    /* room: a stack of what it is after is not full yet; junk: the slot to throw out */
+
+static void look_into(uint8_t *lp, Bag *bag, int keep) {
+    Hotbar h;
+    int blocks = 0, stack_of[36], best = -1, most = -1;
+    bag->empty = 36; bag->room = 1; bag->junk = -1; bag->junk_count = 0;
+    if (!hotbar(lp, &h)) return;
+    bag->empty = bag->room = 0;
+    for (int i = 0; i < 36; i++) {
+        uint8_t *stack = stack_in(&h, i), *item = item_of(stack);
+        uint64_t n;
+        const char *s = item ? item_name(item, &n) : 0;
+        stack_of[i] = 0;
+        if (!item) { bag->empty++; continue; }
+        if (!s) continue;
+        int have = U8(stack, 0x22);
+        if (is_loot(item)) { bag->room |= have < 64; continue; }
+        for (uint64_t k = 0; k < n; k++) if (s[k] == ':') { s += k + 1; n -= k + 1; break; }
+        if (listed(LIST_BLOCKS, s, n)) { stack_of[i] = have; blocks += have; }
+        else if (listed(LIST_JUNK, s, n)) { bag->junk_count++; if (have + 200 > most) { most = have + 200; best = i; } }
+    }
+    /* the blocks: what is on the hotbar is kept first, because it builds from there */
+    for (int i = 35; i >= 0; i--) {
+        if (!stack_of[i] || blocks - stack_of[i] < keep) continue;
+        blocks -= stack_of[i];
+        bag->junk_count++;
+        if (stack_of[i] > most) { most = stack_of[i]; best = i; }              /* the biggest first */
+    }
+    bag->junk = most >= 200 || most >= 16 || !bag->empty ? best : -1;        /* a few pieces are not worth the stop */
 }
 
 static int is_item(uint8_t *actor) { return (U8(actor, OFF_CATEGORIES + 1) & 4) != 0; }
@@ -902,6 +1215,9 @@ static void drops_from(Cell c) {
     int i = g_drops.next++ % SPOTS;
     g_drops.spot[i].at = c;
     g_drops.spot[i].until = g_bot.now + 40;
+    g_bot.owed++;
+    g_bot.broke_at = g_bot.now;
+    g_bot.rescued = 0;
 }
 static int drops_coming(void) {
     for (int i = 0; i < SPOTS; i++) if (g_drops.spot[i].until > g_bot.now) return 1;
@@ -916,7 +1232,13 @@ static void drops_tick(uint8_t *lp) {
     for (int k = 0; k < g_drops.n; k++) {
         int there = 0;
         for (int i = 0; i < n && !there; i++) there = g_all[i].actor == g_drops.it[k].actor && U32(g_all[i].actor, OFF_ENTITY) == g_drops.it[k].id;
-        if (!there || g_bot.now > g_drops.it[k].until) { g_drops.it[k--] = g_drops.it[--g_drops.n]; g_bot.quiet = 0; }
+        if (there && g_bot.now <= g_drops.it[k].until) { g_drops.it[k].last[0] = 0; float *m = middle_of(g_drops.it[k].actor, at); if (m) for (int j = 0; j < 3; j++) g_drops.it[k].last[j] = m[j]; continue; }
+        float x = g_drops.it[k].last[0] - (float)g_bot.me.x - 0.5f, y = g_drops.it[k].last[1] - (float)g_bot.me.y, z = g_drops.it[k].last[2] - (float)g_bot.me.z - 0.5f;
+        if (g_bot.owed) g_bot.owed--;
+        if (x * x + z * z < 7.0f && size_of(y) < 3.0f) { g_bot.taken++; g_bot.note = 30; }     /* gone right beside it: picked up */
+        else g_bot.lost++;
+        g_drops.it[k--] = g_drops.it[--g_drops.n];
+        g_bot.close = g_bot.exact = 0;
     }
     for (int i = 0; i < n; i++) {
         uint8_t *a = g_all[i].actor;
@@ -931,8 +1253,8 @@ static void drops_tick(uint8_t *lp) {
             float x = at[0] - (float)g_drops.spot[k].at.x - 0.5f, y = at[1] - (float)g_drops.spot[k].at.y - 0.3f, z = at[2] - (float)g_drops.spot[k].at.z - 0.5f;
             near_by |= x * x + z * z < 2.6f && y < 1.2f && y > -3.5f;
         }
-        if (near_by && g_drops.n < DROPS) {
-            Drop d = {a, U32(a, OFF_ENTITY), g_bot.now + 1200};
+        if (near_by && g_drops.n < DROPS && !is_junk(a)) {
+            Drop d = {a, U32(a, OFF_ENTITY), g_bot.now + 2400, 0, 0, {at[0], at[1], at[2]}};
             g_drops.it[g_drops.n++] = d;
         } else if (olds < 64) old[olds++] = a;
     }
@@ -941,12 +1263,33 @@ static void drops_tick(uint8_t *lp) {
     g_drops.primed = 1;
 }
 
+/* Something broke and nothing was seen to fall out: whatever lies near those places may be it. */
+static int drops_rescue(uint8_t *lp) {
+    int n = everyone(lp, g_all, 512), found = 0;
+    float at[3];
+    for (int i = 0; i < n && g_drops.n < DROPS; i++) {
+        uint8_t *a = g_all[i].actor;
+        if (!is_item(a) || !middle_of(a, at)) continue;
+        int near_by = 0, taken = 0;
+        for (int k = 0; k < SPOTS; k++) {
+            float x = at[0] - (float)g_drops.spot[k].at.x - 0.5f, y = at[1] - (float)g_drops.spot[k].at.y, z = at[2] - (float)g_drops.spot[k].at.z - 0.5f;
+            near_by |= g_drops.spot[k].until > g_bot.now - 200 && g_drops.spot[k].until && x * x + z * z < 30.0f && y < 3.0f && y > -9.0f;
+        }
+        for (int k = 0; k < g_drops.n; k++) taken |= g_drops.it[k].actor == a;
+        if (!near_by || taken || is_junk(a)) continue;
+        Drop d = {a, U32(a, OFF_ENTITY), g_bot.now + 2400, 0, 1, {at[0], at[1], at[2]}};
+        g_drops.it[g_drops.n++] = d;
+        found++;
+    }
+    return found;
+}
+
 /* The nearest thing to pick up: 1 and where it is. */
 static int next_drop(uint8_t *lp, Cell *where) {
     float *me = (float *)PTR(lp, OFF_STATE), least = 1e9f, at[3];
     g_drops.at = -1;
     for (int k = 0; k < g_drops.n; k++) {
-        if (!middle_of(g_drops.it[k].actor, at)) continue;
+        if (g_drops.it[k].wait > g_bot.now || !middle_of(g_drops.it[k].actor, at)) continue;
         float x = at[0] - me[0], y = at[1] - me[1] + 1.6f, z = at[2] - me[2], far = x * x + 2.0f * y * y + z * z;
         if (far > 900.0f || far >= least) continue;
         least = far;
@@ -972,25 +1315,33 @@ static int vein_size(Cell c) {
     return look_at_cell(c)->flags & IS_WANTED ? n : n - 1;
 }
 
-/* The nearest block of the vein that c was in. */
-static int next_in_vein(Cell c, Cell *out) {
-    int least = 1 << 30;
-    for (int k = 0; k < 125; k++) {
+/* The blocks of the vein that c was in, as goals for the planner. */
+static int vein_goals(Brain *b, Cell c) {
+    b->goal_count = 0;
+    for (int k = 0; k < 125 && b->goal_count < GOALS; k++) {
         Cell o = {c.x + k % 5 - 2, c.y + k / 5 % 5 - 2, c.z + k / 25 - 2};
-        Known *b = look_at_cell(o);
-        if (!(b->flags & IS_WANTED) || shunned(o) || cost_to_dig(o.x, o.y, o.z, b) >= NEVER) continue;
-        int far = whole(o.x - g_bot.me.x) + whole(o.z - g_bot.me.z) + 2 * whole(o.y - g_bot.me.y);
-        if (far < least) { least = far; *out = o; }
+        Known *it = look_at_cell(o);
+        if ((it->flags & IS_WANTED) && !shunned(o) && cost_to_dig(o.x, o.y, o.z, it) < NEVER && touchable(o)) b->goals[b->goal_count++] = o;
     }
-    return least < 1 << 30;
+    return b->goal_count;
 }
 
-/* No way to the one it was going for. */
+/* It did not get the one it was going for: later again, and after three times not any more. */
 static void lose_drop(void) {
-    if (g_drops.at >= 0 && g_drops.at < g_drops.n) g_drops.it[g_drops.at] = g_drops.it[--g_drops.n];
+    if (g_drops.at >= 0 && g_drops.at < g_drops.n) {
+        Drop *d = &g_drops.it[g_drops.at];
+        d->wait = g_bot.now + 200;
+        if (++d->tries >= 3) {
+            *d = g_drops.it[--g_drops.n];
+            g_bot.lost++;
+            if (g_bot.owed) g_bot.owed--;
+            popup("XrayBot", "Could not reach something it dropped");
+        }
+    }
     g_drops.at = -1;
-    g_bot.going = 0;
+    g_bot.going = g_bot.close = g_bot.exact = 0;
 }
+static int drops_left(void) { for (int k = 0; k < g_drops.n; k++) if (g_drops.it[k].wait <= g_bot.now) return 1; return 0; }
 
 static int monster(int type) {                                               /* Monster is one bit; two of them only fight back */
     return (type & 0x800) && type < 0x1000000 && type != 0xB26 && type != 0x10B24;
@@ -1079,7 +1430,7 @@ static int back_to_work(Brain *b) {
     g_mob.after = 0;
     b->steps = 0;
     if (g_bot.has_target) replan(b);
-    else if (g_bot.state != WAIT) { g_bot.state = SEARCH; g_bot.r = -1; g_bot.finds = 0; }
+    else if (g_bot.state != WAIT) g_bot.state = SEARCH;
     return 0;
 }
 
@@ -1155,6 +1506,7 @@ static int defend(uint8_t *lp, uint8_t *gm, Brain *b, float *box, float low) {
 static void replan(Brain *b) {
     ask_tools_again();
     b->steps = 0;
+    if (!g_bot.has_target) b->goal_count = 0;
     g_bot.begin = 1;
     g_bot.state = PLAN;
 }
@@ -1170,22 +1522,83 @@ static Cell standing(const float *box) {
     return me;
 }
 
-/* Nothing in range: dig on in one direction at the level you set, and look again from there. */
-static int explore(uint8_t *self, uint8_t *lp, Brain *b) {
-    static const int8_t side[4][2] = {{0, 1}, {-1, 0}, {0, -1}, {1, 0}};
-    if (!U8(self, XB_EXPLORE)) return 0;
-    if (g_bot.way < 0) {
-        float yaw = F32(PTR(lp, OFF_ROTATION), 4);
-        g_bot.way = down(yaw / 90.0f + 0.5f) & 3;
+/* Throws one stack of junk away, to where there is most room and where it does not go next. 1 = busy with it. */
+static int throw_junk(uint8_t *lp, uint8_t *gm, const float *box, Brain *b, int slot) {
+    static const int8_t side[4][2] = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
+    Cell me = g_bot.me, next = b->steps && g_bot.step + 1 < b->steps ? b->path[g_bot.step + 1] : g_bot.target;
+    int best = 0, most = -99;
+    for (int i = 0; i < 4; i++) {
+        int far = 0;
+        while (far < 6 && open_cell(look(me.x + side[i][0] * (far + 1), me.y + 1, me.z + side[i][1] * (far + 1)))) far++;
+        if (side[i][0] * (next.x - me.x) + side[i][1] * (next.z - me.z) > 0) far -= 5;                       /* not onto its own way */
+        if (far > most) { most = far; best = i; }
     }
-    int up = down(F32(self, XB_LEVEL)) - g_bot.me.y;
-    Cell to = {g_bot.me.x + side[g_bot.way][0] * 12, g_bot.me.y + (up > 10 ? 10 : up < -10 ? -10 : up), g_bot.me.z + side[g_bot.way][1] * 12};
+    if (most < 3 && g_bot.throw_wait < 200) { g_bot.throw_wait += 40; return 0; }      /* it would only pick it up again: from somewhere else, unless that goes on */
+    if (g_bot.throw_wait > 40) g_bot.throw_wait = 0;
+    if (g_dig.on) dig_stop(gm);
+    stand();
+    if (walk_to(box, me) < 0.2f) stand();
+    g_bot.status = "Throwing out junk";
+    float *state = (float *)PTR(lp, OFF_STATE);
+    float off = face(lp, state[0] + (float)side[best][0] * 4.0f, state[1] + 0.6f, state[2] + (float)side[best][1] * 4.0f);
+    if (g_bot.throw_wait > 0) { g_bot.throw_wait--; return 1; }
+    if (off > 20.0f) return 1;
+    typedef uint8_t (*drop_fn)(void *, int, int, int, int, int);
+    uint8_t *bag = PTR(lp, OFF_SUPPLIES);
+    if (!readable(bag, 0xC0) || U8(bag, 0xB0)) return 0;                      /* not while a chest or the like is open */
+    ((drop_fn)(game_base() + MC_DROP_SLOT))(bag, slot, 0, 1, 0, 0);
+    g_bot.thrown++;
+    g_bot.throw_wait = 4;
+    return 1;
+}
+
+/* Places it has looked around from already. */
+
+static void remember_here(Cell c) { g_been.at[g_been.n++ % BEEN] = c; }
+
+/* Nothing in range: on to ground it has not looked at yet, at the height you set, and past lava and water where it can. */
+static int explore(uint8_t *self, uint8_t *lp, Brain *b, int range) {
+    static const int8_t side[8][2] = {{0, 1}, {-1, 1}, {-1, 0}, {-1, -1}, {0, -1}, {1, -1}, {1, 0}, {1, 1}};
+    if (!U8(self, XB_EXPLORE)) return 0;
+    if (g_bot.way < 0) g_bot.way = (down(F32(PTR(lp, OFF_ROTATION), 4) / 45.0f + 0.5f)) & 7;                  /* first the way you look */
+    int worst = 99, best = 0;
+    for (int i = 0; i < 8; i++) if (g_bot.failed[i] < worst) worst = g_bot.failed[i];
+    /* as far as it could see, so that the next look shows new ground; shorter when nothing worked */
+    int far = range + range / 4;
+    far = far < 14 ? 14 : far > 36 ? 36 : far;
+    if (worst > 0) far = far / (worst + 1) > 5 ? far / (worst + 1) : 5;
+    int up = down(F32(self, XB_LEVEL)) - g_bot.me.y, step = far * 3 / 4;
+    up = up > step ? step : up < -step ? -step : up;
+    float most = -1e9f;
+    Cell to = g_bot.me;
+    for (int i = 0; i < 8; i++) {
+        int d = i & 1 ? far * 3 / 4 : far;
+        Cell c = {g_bot.me.x + side[i][0] * d, g_bot.me.y + up, g_bot.me.z + side[i][1] * d};
+        float near_by = 1e9f;
+        for (int k = 0; k < BEEN && k < g_been.n; k++) {
+            float x = (float)(c.x - g_been.at[k].x), y = (float)(c.y - g_been.at[k].y), z = (float)(c.z - g_been.at[k].z), v = root(x * x + y * y * 0.5f + z * z);
+            if (v < near_by) near_by = v;
+        }
+        float worth = near_by > (float)range * 1.6f ? (float)range * 1.6f : near_by;                         /* new ground */
+        int turn = whole(i - g_bot.way);
+        worth -= (float)(turn > 4 ? 8 - turn : turn) * 1.5f + (float)(g_bot.failed[i] - worst) * 40.0f;       /* rather on than back */
+        for (int k = 1; k <= 8; k++) {
+            int kind = look(g_bot.me.x + side[i][0] * d * k / 8, g_bot.me.y + up * k / 8, g_bot.me.z + side[i][1] * d * k / 8)->kind;
+            if (kind == LAVA) worth -= 5.0f;
+            else if (kind == WATER) worth -= 2.0f;
+            else if (kind == AIR) worth += 0.8f;                              /* a cave: quicker than digging */
+        }
+        if (worth > most) { most = worth; best = i; to = c; }
+    }
+    g_bot.way = best;
     g_bot.target = to;
     g_bot.has_target = 0;
     append(g_bot.name, 0, sizeof g_bot.name, "new ground");
     replan(b);
     return 1;
 }
+static void way_failed(void) { if (g_bot.way >= 0 && g_bot.failed[g_bot.way] < 20) g_bot.failed[g_bot.way]++; }
+static void way_worked(void) { for (int i = 0; i < 8; i++) g_bot.failed[i] = 0; g_bot.legs++; }
 
 static void bot_think(void *self, void *gm) {
     uint8_t *lp;
@@ -1197,21 +1610,23 @@ static void bot_think(void *self, void *gm) {
     box = (float *)PTR(lp, OFF_BOX);
     Brain *b = brain();
     if (!b || !readable(state, 36) || !readable(box, 24) || !readable(PTR(lp, OFF_ROTATION), 8) || !blocks_open(lp, &g_blocks)) return;
-    if (g_lp != lp) { drops_forget(); g_bot.bag = -1; forget_blocks(); g_bot.state = SEARCH; g_bot.r = -1; g_bot.finds = 0; g_dig.on = 0; b->steps = 0; g_bot.at_home = g_bot.shuns = 0; }     /* another world */
+    if (g_lp != lp) { drops_forget(); g_bot.bag = -1; forget_blocks(); g_bot.state = SEARCH; scan_reset(); g_been_reset(); g_bot.finds = g_bot.owed = 0; g_avoids = 0; g_dig.on = 0; b->steps = 0; g_bot.at_home = g_bot.shuns = 0; }     /* another world */
     g_lp = lp;
-    g_bot.now++;
+    g_now = ++g_bot.now;
+    g_self = self;
+    g_tick_ms = now_ms();
     if (g_look.ticks > 0) g_look.ticks--;
     g_may_swim = U8(self, XB_SWIM);
     uint32_t want = 0;
     for (int i = 0; i < W_COUNT; i++) want |= (uint32_t)(U8(self, XB_ORES + i) != 0) << i;
-    if (want != g_want) { g_want = want; forget_blocks(); g_bot.finds = 0; g_bot.r = -1; g_bot.state = SEARCH; }
+    if (want != g_want) { g_want = want; forget_blocks(); scan_reset(); g_bot.finds = 0; g_bot.state = SEARCH; }
     g_bot.me.x = down((box[0] + box[3]) * 0.5f);
     g_bot.me.y = down(box[1] + 0.2f);
     g_bot.me.z = down((box[2] + box[5]) * 0.5f);
     if (!g_bot.at_home) { g_bot.home = g_bot.me; g_bot.at_home = 1; }
     g_bot.detail[0] = 0;
 
-    int64_t clock = now_ms();                                                /* no ticks for a while: the world stood still */
+    int64_t clock = g_tick_ms;                                                /* no ticks for a while: the world stood still */
     if (g_bot.clock && clock - g_bot.clock > 4000 && g_bot.away && !g_bot.paused_told) {
         g_bot.paused_told = 1;
         popup("The world was paused", "Turn off Enable Game Pause in Settings");
@@ -1227,15 +1642,35 @@ static void bot_think(void *self, void *gm) {
         popup("XrayBot", "Put torches in your hotbar to stop gravel");
     }
     drops_tick(lp);
-    int bag = g_bot.now % 5 ? -1 : in_bag(lp);
+    block_slot(lp, &bar, &g_have);
+    if (!U8(self, XB_BUILD)) g_have = 0;
+    int bag = g_bot.now % 5 && !g_bot.owed ? -1 : in_bag(lp);
     if (bag >= 0) {
-        if (g_bot.bag >= 0 && bag > g_bot.bag) { g_bot.got += bag - g_bot.bag; g_bot.quiet = 0; }
+        if (g_bot.bag >= 0 && bag > g_bot.bag) {
+            int more = bag - g_bot.bag;
+            g_bot.got += more;
+            g_bot.owed -= more < g_bot.owed ? more : g_bot.owed;              /* it is really in the inventory */
+            g_bot.nothing = 0;
+            g_bot.note = 30;
+        }
         g_bot.bag = bag;
     }
     g_bot.quiet++;
     if (g_bot.state == GO || g_bot.state == DIG || g_bot.state == COLLECT) g_bot.level = (float)g_bot.me.y;
     if (your_keys()) g_bot.manual = 30;
-    if (g_bot.manual > 0) { g_bot.manual--; dig_stop(gm); g_bot.status = "You are steering"; if (!g_bot.manual) { g_bot.state = SEARCH; g_bot.r = -1; } return; }
+    if (g_bot.manual > 0) { g_bot.manual--; dig_stop(gm); g_bot.status = "You are steering"; if (!g_bot.manual) g_bot.state = SEARCH; return; }
+    float moved = size_of(box[0] - g_bot.seen_at[0]) + size_of(box[1] - g_bot.seen_at[1]) + size_of(box[2] - g_bot.seen_at[2]);
+    if (moved > 0.8f || g_dig.on || g_bot.state == WAIT || g_bot.rest || (g_bot.state == SEARCH && !g_bot.gasp)) {
+        for (int i = 0; i < 3; i++) g_bot.seen_at[i] = box[i];
+        g_bot.seen_on = g_bot.now;
+    } else if (g_bot.now - g_bot.seen_on > 160) {                            /* eight seconds and nothing happened: forget the plan, and not this way again */
+        g_bot.seen_on = g_bot.now;
+        if (b->steps && g_bot.step + 1 < b->steps) avoid(b->path[g_bot.step + 1], 1200);
+        if (g_bot.state == GO && g_bot.has_target) shun(g_bot.target, 1200);
+        b->steps = 0;
+        g_bot.to_air = g_bot.gasp = g_bot.going = g_bot.has_target = 0;
+        g_bot.state = SEARCH;
+    }
     if (U8(self, XB_FIGHT) && defend(lp, gm, b, box, F32(self, XB_HEALTH))) return;
     Known *feet = look_at_cell(g_bot.me);
     if (feet->kind == LAVA || feet->kind == BAD) {                            /* out of it, the way we came */
@@ -1257,8 +1692,20 @@ static void bot_think(void *self, void *gm) {
     while (deep < 40 && look(g_bot.me.x, g_bot.me.y + 1 + deep, g_bot.me.z)->kind == WATER) deep++;
     up_free = open_cell(look(g_bot.me.x, g_bot.me.y + 1 + deep, g_bot.me.z));
     if (deep) g_bot.under++;
-    else { g_bot.under -= g_bot.under > 4 ? 4 : g_bot.under; g_bot.last_air = g_bot.me; }
-    int back = up_free ? 8 * deep : 20 + 10 * (whole(g_bot.me.x - g_bot.last_air.x) + whole(g_bot.me.z - g_bot.last_air.z)) + 7 * whole(g_bot.me.y - g_bot.last_air.y);
+    else { g_bot.under -= g_bot.under > 4 ? 4 : g_bot.under; g_bot.last_air = g_bot.me; g_bot.wet_steps = 0; }
+    if (deep && !same_cell(g_bot.me, g_bot.was_at)) g_bot.wet_steps++;
+    g_bot.was_at = g_bot.me;
+    g_under = g_bot.under;
+    int back = up_free ? 8 * deep : 20 + 10 * g_bot.wet_steps;                               /* the way it came */
+    if (deep && !g_bot.gasp && b->steps && g_bot.state == GO) {               /* or on, when there is air ahead sooner */
+        int on = 10, i = g_bot.step + 1;
+        for (; i < b->steps && on < back; i++) {
+            Cell c = b->path[i];
+            on += look_at_cell(c)->kind == SOLID ? 80 : 10;
+            if (look(c.x, c.y + 1, c.z)->kind != WATER) break;
+        }
+        if (i < b->steps && on < back) back = on;
+    }
     if (g_bot.under + back > 260 && deep && !g_bot.gasp) {                    /* there is air for 300 ticks, and it has to last for the way back */
         g_bot.gasp = 1;
         g_bot.to_air = 0;
@@ -1285,6 +1732,7 @@ static void bot_think(void *self, void *gm) {
             if (g_bot.to_air != 3) return;
         }
         Known *above = look(g_bot.me.x, g_bot.me.y + 2, g_bot.me.z);
+        walk_to(box, g_bot.me);                                               /* the middle, or an edge overhead holds it back */
         g_walk.jump = 1;
         g_walk.dive = 0;
         g_bot.status = "Getting air";
@@ -1299,16 +1747,34 @@ static void bot_think(void *self, void *gm) {
         dig_stop(gm);
         stand();
         if (has(lp, MC_IN_WATER)) g_walk.jump = 1;
-        g_bot.status = "Resting";
+        g_bot.status = shelter(lp, gm, box) ? "Building a shelter" : "Resting";
         return;
     }
     g_bot.rest = 0;
-    Hotbar h;
-    if (U8(self, XB_BAG) && g_bot.now % 20 == 0 && hotbar(lp, &h)) {
-        typedef int (*empty_fn)(void *);
-        int full = (*(empty_fn **)h.container)[OFF_BAG_EMPTY / 8](h.container) < 0;
-        if (full && g_bot.state != WAIT) popup("XrayBot", "Your inventory is full");
-        if (full) { g_bot.state = WAIT; g_bot.wait = 40; }
+    if (g_bot.now % 10 == 0 || g_bot.throwing) {
+        Bag in;
+        look_into(lp, &in, down(F32(self, XB_KEEP)));
+        if (U8(self, XB_JUNK) && in.junk >= 0 && has(lp, MC_ON_GROUND) && (in.empty <= 4 || (g_bot.throwing && in.empty < 12))) {
+            g_bot.throwing = 1;                                               /* before it is full, and then enough for a while */
+            if (throw_junk(lp, gm, box, b, in.junk)) return;
+        }
+        if (g_bot.throwing) {
+            g_bot.throwing = 0;
+            if (g_bot.state == GO || g_bot.state == DIG) replan(b);
+        }
+        int full = !in.empty && !in.room;                                     /* a stack that is not full has room too */
+        if (U8(self, XB_BAG) && full) {
+            if (g_bot.state != WAIT) popup("XrayBot", "Your inventory is really full");
+            g_bot.state = WAIT;
+            g_bot.wait = 40;
+        }
+    }
+
+    int range = (int)F32(self, XB_RANGE);
+    if (U8(self, XB_EXPLORE) && range < 40) range = 40;                       /* while it explores it looks as far as it can: that finds four times as much */
+    if (g_bot.note > 0) g_bot.note--;
+    if (g_bot.state != SEARCH && g_bot.state != PLAN) {                       /* looks ahead a little in every tick, so that the next one is known already */
+        if (g_scan.on || !g_scan.whole || g_bot.now - g_scan.done_at > 100 || scan_far() > 6) for (int i = 0; i < 4 && !scan_some(1000, range) && in_time(3); i++) {}
     }
 
     int r;
@@ -1323,16 +1789,24 @@ static void bot_think(void *self, void *gm) {
         g_bot.going = 0;
         stand();
         if (has(lp, MC_IN_WATER)) keep_level(box, g_bot.level);
-        if (U8(self, XB_COLLECT) && (g_drops.n || drops_coming())) { g_bot.state = COLLECT; g_bot.quiet = 0; break; }     /* never leaves anything behind */
-        if (g_bot.finds && g_bot.r < 0 && pick_target()) {
+        if (U8(self, XB_COLLECT) && (drops_left() || g_bot.owed)) { g_bot.state = COLLECT; g_bot.close = 0; break; }     /* never leaves anything behind */
+        if (g_bot.finds && pick_goals(b)) {
+            g_bot.has_target = 1;
             g_bot.tries = 0;
-            g_bot.vein = g_bot.vein_of = vein_size(g_bot.target);
             replan(b);
-            break;
+            goto plan;                                                        /* at once, not in the next tick */
         }
-        if (search_some(4000, (int)F32(self, XB_RANGE)) && !g_bot.finds) {
+        if (!g_scan.on && (scan_far() > 2 || (g_scan.whole == 1 && g_scan.done_at < g_bot.now - 1))) scan_reset();       /* that was looked for somewhere else, or not to the end */
+        if (g_scan.on || !g_scan.whole) {
+            for (int i = 0; i < 40 && !scan_some(1000, range) && in_time(6); i++) {}
+            break;                                                            /* what it found is looked at in the next tick */
+        }
+        {
+            scan_reset();
+            g_bot.finds = 0;
             g_bot.done++;
-            if (!explore(self, lp, b)) {
+            remember_here(g_bot.me);
+            if (!explore(self, lp, b, range)) {
                 int away = whole(g_bot.home.x - g_bot.me.x) + whole(g_bot.home.y - g_bot.me.y) + whole(g_bot.home.z - g_bot.me.z);
                 if (!g_bot.went_back && away > 6) {                           /* there may be more around the place it started from */
                     g_bot.went_back = 1;
@@ -1352,39 +1826,57 @@ static void bot_think(void *self, void *gm) {
         }
         break;
     case PLAN:
+    plan:
         g_bot.status = "Planning";
         stand();
         if (has(lp, MC_IN_WATER)) keep_level(box, g_bot.level);
         if (g_bot.begin) {                                                    /* never from the middle of a jump */
             if (!has(lp, MC_ON_GROUND) && !has(lp, MC_IN_WATER) && g_bot.begin++ < 40) break;
             g_bot.begin = 0;
-            plan_begin(b, standing(box), g_bot.target, g_bot.going ? 2 : g_bot.has_target);
+            if (g_bot.has_target && b->goal_count) plan_any(b, standing(box));
+            else plan_begin(b, standing(box), g_bot.target, g_bot.going ? (g_bot.exact ? 5 : 2) : g_bot.has_target ? 1 : 6);
         }
-        r = plan_some(b, 800);
-        if (r > 0) { g_bot.state = GO; g_bot.step = 0; g_bot.stuck = 0; g_bot.near = 1e9f; }
+        r = 0;
+        for (int i = 0; i < 40 && !r && in_time(6); i++) r = plan_some(b, 200);
+        if (!r && b->pass && ++b->spent > 6) r = g_slow = 1.0f, plan_end(b);  /* a way is known: no more waiting for a better one */
+        if (r > 0) {
+            if (g_bot.has_target) {
+                g_bot.target = b->goal;
+                name_target();
+                int left = vein_size(g_bot.target);
+                if (!g_bot.vein || left > g_bot.vein) { g_bot.vein_of = left + (g_bot.vein ? g_bot.vein_of - g_bot.vein : 0); g_bot.vein = left; }
+            } g_bot.state = GO; g_bot.step = 0; g_bot.stuck = 0; g_bot.near = 1e9f; }
         else if (r < 0) {
             b->steps = 0;
             if (g_bot.going) lose_drop();
-            else if (g_bot.has_target) shun(g_bot.target, 1200);
-            else g_bot.way = (g_bot.way + 1) & 3;                             /* no way there: try another direction */
+            else if (g_bot.has_target) { for (int i = 0; i < b->goal_count; i++) shun(b->goals[i], 1200); g_bot.vein = 0; }      /* none of them */
+            else way_failed();                                                /* no way there: another direction */
             g_bot.state = SEARCH;
             g_bot.has_target = 0;
         }
         break;
     case GO:
         if (g_bot.has_target && !(look_at_cell(g_bot.target)->flags & IS_WANTED)) { dig_stop(gm); g_bot.state = SEARCH; break; }     /* gone */
+        if (!g_bot.has_target && !g_bot.going && g_bot.now % 5 == 0 && !g_dig.on && g_bot.finds && has(lp, MC_ON_GROUND) && pick_goals(b)) {
+            way_worked();
+            g_bot.has_target = 1;                                             /* it saw something on the way to new ground: that first */
+            g_bot.tries = 0;
+            replan(b);
+            goto plan;
+        }
         r = follow(lp, gm, b, box);
-        if (r > 0 && g_bot.going) { stand(); g_bot.going = 0; g_bot.quiet = 0; g_bot.state = COLLECT; b->steps = 0; break; }
+        if (r > 0 && !g_bot.going && !g_bot.has_target) way_worked();
+        if (r > 0 && g_bot.going) { stand(); g_bot.going = 0; g_bot.state = COLLECT; b->steps = 0; break; }
         if (r > 0) { stand(); g_bot.stuck = 0; g_bot.state = g_bot.has_target ? DIG : SEARCH; b->steps = g_bot.has_target ? b->steps : 0; }
         else if (r < 0) {
             dig_stop(gm);
             stand();
-            if (++g_bot.tries <= 3) replan(b);
+            if (++g_bot.tries <= 3) { if (g_bot.has_target && g_bot.vein) vein_goals(b, g_bot.target); replan(b); }
             else {
                 g_bot.tries = 0;
                 if (g_bot.going) lose_drop();
                 else if (g_bot.has_target) shun(g_bot.target, 2400);
-                else g_bot.way = (g_bot.way + 1) & 3;
+                else way_failed();
                 g_bot.state = SEARCH;
             }
         }
@@ -1404,17 +1896,16 @@ static void bot_think(void *self, void *gm) {
             g_bot.dives = g_bot.went_back = g_bot.idle = g_bot.retried = 0;
             g_bot.has_target = 0;
             drops_from(g_bot.target);
-            g_bot.quiet = 0;
             g_bot.vein = g_bot.vein > 0 ? g_bot.vein - 1 : 0;
-            Cell more;
-            if (next_in_vein(g_bot.target, &more)) {                          /* the whole vein first, then all that fell out of it */
-                g_bot.target = more;
+            Cell was = g_bot.target;
+            if (vein_goals(b, was)) {                                         /* the whole vein first, then all that fell out of it */
                 g_bot.has_target = 1;
                 g_bot.tries = 0;
-                int left = vein_size(more);
-                if (left > g_bot.vein) { g_bot.vein_of += left - g_bot.vein; g_bot.vein = left; }
                 replan(b);
-            } else g_bot.state = U8(self, XB_COLLECT) ? COLLECT : SEARCH;
+                goto plan;
+            }
+            g_bot.vein = g_bot.vein_of = 0;
+            g_bot.state = U8(self, XB_COLLECT) ? COLLECT : SEARCH;
         } else if (r < 0) { shun(g_bot.target, 2400); g_bot.has_target = 0; g_bot.state = SEARCH; }
         break;
     case COLLECT:                                                             /* go to each thing it dropped, until it is really picked up */
@@ -1423,31 +1914,48 @@ static void bot_think(void *self, void *gm) {
         if (has(lp, MC_IN_WATER)) keep_level(box, g_bot.level);
         Cell it;
         if (!next_drop(lp, &it)) {
-            if (!drops_coming() || g_bot.quiet > 45) { for (int i = 0; i < SPOTS; i++) g_drops.spot[i].until = 0; g_bot.state = SEARCH; g_bot.r = -1; g_bot.finds = 0; }
+            int since = g_bot.now - g_bot.broke_at, patience = g_bot.nothing >= 2 ? 14 : 30;
+            if (!g_bot.owed) { g_bot.state = SEARCH; g_bot.close = 0; break; }                   /* everything is confirmed: on to the next, without waiting */
+            g_bot.status = "Looking for the drop";
+            if (since > 12 && !g_bot.rescued) { g_bot.rescued = 1; if (drops_rescue(lp)) break; }
+            if (since < patience) break;
+            if (++g_bot.nothing == 2) popup("XrayBot", "Nothing drops: is the pickaxe good enough?");
+            g_bot.lost += g_bot.owed;
+            g_bot.owed = 0;
+            g_bot.state = SEARCH;
             break;
         }
         {
             Drop *d = &g_drops.it[g_drops.at];
+            float *things = (float *)PTR(d->actor, OFF_BOX), high = things[1] - box[1], x = (things[0] + things[3]) * 0.5f, z = (things[2] + things[5]) * 0.5f;
+            float ox = x - (box[0] + box[3]) * 0.5f, oz = z - (box[2] + box[5]) * 0.5f, off = root(ox * ox + oz * oz);
             int flat = whole(it.x - g_bot.me.x) + whole(it.z - g_bot.me.z);
-            float *things = (float *)PTR(d->actor, OFF_BOX), high = things[1] - box[1];
-            if (flat <= 1 && high > -0.6f && high < 2.2f) {                   /* close enough: onto it, and wait for it to come along */
-                Known *way = look(it.x, g_bot.me.y, it.z);
-                if (flat && (open_cell(way) || way->kind == WATER) && (holds(look(it.x, g_bot.me.y - 1, it.z)) || way->kind == WATER)) walk_to(box, it);
+            Known *way = look(it.x, g_bot.me.y, it.z);
+            int open = open_cell(way) || way->kind == WATER, level = high > -0.45f && high < 2.2f;
+            if (flat <= 1 && level && (open || off < 1.1f) && g_bot.close < (g_bot.exact ? 60 : 30)) {     /* right onto it, until it is gone */
+                g_bot.close++;
+                if (off > 0.12f && open && (!flat || way->kind == WATER || holds(look(it.x, g_bot.me.y - 1, it.z)))) {
+                    float k = between(off * 3.0f, 0.2f, 1.0f) / off;
+                    g_walk.on = 1; g_walk.x = ox * k; g_walk.z = oz * k;
+                }
                 if (has(lp, MC_IN_WATER)) keep_level(box, things[1] - 0.6f);
-                if (g_bot.quiet > 80) { *d = g_drops.it[--g_drops.n]; g_bot.quiet = 0; }      /* it does not fit, or is not real */
                 break;
             }
+            if (g_bot.exact && g_bot.close >= 60) { lose_drop(); break; }     /* it stood right there and it did not come along */
+            g_bot.exact = g_bot.close >= 30;                                  /* close was not enough: the very place where it lies */
+            if (g_bot.exact) g_bot.close = 0;
             g_bot.target = it;
             g_bot.has_target = 0;
             g_bot.going = 1;
             g_bot.tries = 0;
             append(g_bot.name, 0, sizeof g_bot.name, "what it dropped");
             replan(b);
+            goto plan;
         }
         break;
     }
-    if (g_bot.state != SEARCH || g_bot.r < 0) return;
-    int range = (int)F32(self, XB_RANGE), at = append_int(g_bot.detail, 0, sizeof g_bot.detail, g_bot.r * 100 / (range > 0 ? range : 1));
+    if (g_bot.state != SEARCH || !g_scan.on) return;
+    int at = append_int(g_bot.detail, 0, sizeof g_bot.detail, g_scan.r * 100 / (range > 0 ? range : 1));
     append(g_bot.detail, at, sizeof g_bot.detail, "% looked through");
 }
 
@@ -1569,6 +2077,18 @@ static void line3(const float *a, const float *b) {
     CALL(fn, RVA_LINE)(a, b, 1);
 }
 
+/* The blocks it is going to put down. */
+static int builds_left(Brain *b, int draw) {
+    int n = 0;
+    Cell w;
+    for (int i = g_bot.step; b->steps && i + 1 < b->steps; i++) {
+        if (!to_build(b->path[i], b->path[i + 1], &w)) continue;
+        if (draw && ++n <= 32) box3(w, 0, 0.08f);
+        else if (!draw) n++;
+    }
+    return n;
+}
+
 static int blocks_left(Brain *b, int draw) {
     int n = 0;
     for (int i = g_bot.step; b->steps && i + 1 < b->steps; i++) {
@@ -1583,7 +2103,7 @@ static int blocks_left(Brain *b, int draw) {
     return n;
 }
 
-/* The preview: the way in blue, what will be broken in orange, what is being broken in red, the goal in green. */
+/* The preview: the way in blue, what will be broken in orange, what will be built in light blue, what is being broken in red, the goal in green. */
 static void bot_world(void *self) {
     uint8_t *lp = local_player();
     Brain *b = g_brain;
@@ -1607,6 +2127,8 @@ static void bot_world(void *self) {
         }
         ink(1.0f, 0.62f, 0.16f, 1.0f);
         if (g_bot.state == GO) blocks_left(b, 1);
+    ink(0.25f, 0.85f, 0.95f, 1.0f);                                          /* light blue: what it will build */
+    builds_left(b, 1);
         if (g_bot.has_target) { ink(0.25f, 0.95f, 0.45f, 0.45f); box3(g_bot.target, 1, 0.0f); }
     }
     if (g_dig.on) { ink(1.0f, 0.25f, 0.25f, 0.55f); box3(g_dig.at, 1, 0.5f * g_dig.share); }           /* shrinks as it breaks */
@@ -1624,30 +2146,37 @@ static void bot_draw(void *self, void *ctx) {
     at = append(second, 0, sizeof second, g_bot.detail);
     if ((g_bot.state == GO || g_bot.state == DIG) && g_brain && local_player() == g_lp && blocks_open(g_lp, &g_blocks)) {
         int dx = g_bot.target.x - g_bot.me.x, dy = g_bot.target.y - g_bot.me.y, dz = g_bot.target.z - g_bot.me.z;
+        int left = g_brain->steps - g_bot.step, dig = g_bot.state == GO ? blocks_left(g_brain, 0) + g_bot.has_target : 1, put = g_bot.state == GO ? builds_left(g_brain, 0) : 0;
         at = append_int(second, at, sizeof second, (int)(root((float)(dx * dx + dy * dy + dz * dz)) + 0.5f));
-        at = append(second, at, sizeof second, "m away, ");
-        at = append_int(second, at, sizeof second, g_bot.state == GO ? blocks_left(g_brain, 0) + g_bot.has_target : 1);
+        at = append(second, at, sizeof second, "m, ");
+        at = append_int(second, at, sizeof second, dig);
         at = append(second, at, sizeof second, " to break");
+        if (put) { at = append(second, at, sizeof second, ", "); at = append_int(second, at, sizeof second, put); at = append(second, at, sizeof second, " to build"); }
+        if (g_bot.state == GO && g_brain->steps > 0) {
+            at = append(second, at, sizeof second, ", ");
+            at = append_int(second, at, sizeof second, 1 + (int)(g_brain->cost * (float)left / (float)g_brain->steps * 0.05f));
+            at = append(second, at, sizeof second, "s");
+        }
+        if (g_bot.vein_of > 1 && g_bot.vein && g_bot.has_target) {
+            at = append(second, at, sizeof second, ", vein ");
+            at = append_int(second, at, sizeof second, g_bot.vein_of - g_bot.vein + 1);
+            at = append(second, at, sizeof second, "/");
+            at = append_int(second, at, sizeof second, g_bot.vein_of);
+        }
     }
-    if (g_bot.vein_of > 1 && g_bot.vein && g_bot.has_target) {
-        if (second[0]) at = append(second, at, sizeof second, ", ");
-        at = append_int(second, at, sizeof second, g_bot.vein);
-        at = append(second, at, sizeof second, " of ");
-        at = append_int(second, at, sizeof second, g_bot.vein_of);
-        at = append(second, at, sizeof second, " left");
-    }
-    if (g_bot.state == COLLECT && g_drops.n) {
-        if (second[0]) at = append(second, at, sizeof second, ", ");
-        at = append_int(second, at, sizeof second, g_drops.n);
-        at = append(second, at, sizeof second, " on the ground");
-    }
-    if (second[0]) at = append(second, at, sizeof second, ", ");
-    at = append_int(second, at, sizeof second, g_bot.mined);
-    at = append(second, at, sizeof second, " mined, ");
-    at = append_int(second, at, sizeof second, g_bot.got);
-    append(second, at, sizeof second, " picked up");
-    float big = 0.9f, small = 0.72f, a = text_width(first, big), c = text_width(second, small), line = text_height(big), under = text_height(small);
-    float wide = (a > c ? a : c) + 14.0f, tall = line + under + 10.0f, x = 8.0f, y = h * 0.40f;
+    if (g_bot.state == COLLECT && g_drops.n) { at = append_int(second, at, sizeof second, g_drops.n); at = append(second, at, sizeof second, " on the ground"); }
+    else if (g_bot.state != GO && g_bot.state != DIG && g_bot.note > 0) at = append(second, at, sizeof second, "Got it");
+    char third[96];
+    at = append_int(third, 0, sizeof third, g_bot.mined);
+    at = append(third, at, sizeof third, " mined, ");
+    at = append_int(third, at, sizeof third, g_bot.got);
+    at = append(third, at, sizeof third, " picked up");
+    if (g_bot.lost) { at = append(third, at, sizeof third, ", "); at = append_int(third, at, sizeof third, g_bot.lost); at = append(third, at, sizeof third, " lost"); }
+    if (g_have) { at = append(third, at, sizeof third, ", "); at = append_int(third, at, sizeof third, g_have); at = append(third, at, sizeof third, " blocks"); }
+    if (g_bot.thrown) { at = append(third, at, sizeof third, ", "); at = append_int(third, at, sizeof third, g_bot.thrown); append(third, at, sizeof third, " thrown out"); }
+    float big = 0.9f, small = 0.72f, a = text_width(first, big), c = text_width(second, small), e = text_width(third, small), line = text_height(big), under = text_height(small);
+    if (e > c) c = e;
+    float wide = (a > c ? a : c) + 14.0f, tall = line + under * 2.0f + 12.0f, x = 8.0f, y = h * 0.40f;
     if (wide < 96.0f) wide = 96.0f;
     draw_begin();
     card(x, y, x + wide, y + tall);
@@ -1655,6 +2184,7 @@ static void bot_draw(void *self, void *ctx) {
     draw_end();
     text(x + 7.0f, y + 2.5f, first, big, INK);
     text(x + 7.0f, y + 3.5f + line, second, small, GREY);
+    text(x + 7.0f, y + 5.0f + line + under, third, small, GREY);
     flush();
 }
 
@@ -1917,11 +2447,15 @@ void bots_register(void *manager) {
         add_bool(m, XB_SWIM, "Swim", "Go in water", 1);
         add_bool(m, XB_TORCH, "GravelTorch", "Stops falling", 1);
         add_bool(m, XB_MENUS, "WorkInMenus", "And tabbed out", 1);
+        add_bool(m, XB_BUILD, "Build", "Bridge, go up", 1);
+        add_bool(m, XB_SHELTER, "Shelter", "Walls to rest", 1);
         add_bool(m, XB_FREE_LOOK, "FreeLook", "Camera is yours", 1);
         add_bool(m, XB_PREVIEW, "Preview", "Way and blocks", 1);
         add_bool(m, XB_INFO, "Info", "What it does", 1);
         add_bool(m, XB_BAG, "StopWhenFull", "Inventory full", 1);
         add_bool(m, XB_COLLECT, "Collect", "Pick up drops", 1);
+        add_bool(m, XB_JUNK, "DropJunk", "Stone, dirt etc", 1);
+        add_float(m, XB_KEEP, "KeepBlocks", "For building", 64.0f, 0.0f, 320.0f);
         add_float(m, XB_RANGE, "Range", "Search blocks", 24.0f, 6.0f, 48.0f);
         add_float(m, XB_LEVEL, "ExploreLevel", "Height to dig", -53.0f, -58.0f, 120.0f);
         add_float(m, XB_HEALTH, "RestBelow", "Health points", 8.0f, 0.0f, 19.0f);

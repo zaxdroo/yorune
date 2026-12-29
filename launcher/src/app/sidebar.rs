@@ -4,9 +4,10 @@ use super::*;
 pub(super) const SIDE_W: f32 = 212.0;
 const ROW_H: f32 = 37.0;
 
-const TABS: [(Tab, &str); 8] = [
+const TABS: [(Tab, &str); 9] = [
     (Tab::Launch, "Play"),
     (Tab::Modules, "Modules"),
+    (Tab::Create, "Create"),
     (Tab::Builds, "Builds"),
     (Tab::Theme, "Menu style"),
     (Tab::Logs, "Logs"),
@@ -19,9 +20,7 @@ impl LauncherApp {
     pub(super) fn render_sidebar(&mut self, ui: &mut egui::Ui, pal: &Palette) {
         let ctx = ui.ctx().clone();
         let full = ui.max_rect();
-        if ui.interact(full, ui.id().with("drag"), Sense::click_and_drag()).drag_started() {
-            ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
-        }
+        self.drag_area(ui, &ctx, full);
         ui.painter().rect_filled(full, CornerRadius::ZERO, pal.paper_deep);
         ui.painter().vline(full.right() - pal.line * 0.5, full.y_range(), Stroke::new(pal.line, pal.ink));
 
@@ -94,13 +93,15 @@ impl LauncherApp {
             Tab::Launch | Tab::Updates | Tab::Credits => None,
             Tab::Builds if self.update.is_some() => None,
             Tab::Modules if self.modules_page.nothing_found => None,
-            _ if asleep => Some("nap"),
+            _ if !self.cfg.side_mascot => None,
+            _ if asleep && self.cfg.mascot_naps => Some("nap"),
             Tab::Modules => Some("play"),
             Tab::Builds => Some("box"),
             Tab::Theme => Some("paint"),
+            Tab::Create => Some("wrench"),
             Tab::News if self.news_pose_taken() => None,
             Tab::Logs | Tab::News => Some("read"),
-            Tab::Settings => Some("wrench"),
+            Tab::Settings => Some("box"),
         };
         if let Some(pose) = pose.filter(|_| room.height() > 110.0) {
             self.render_pose(ui, pal, "side", pose, room);
@@ -157,6 +158,9 @@ impl LauncherApp {
 
     /// Opens another page; the new one slides in.
     pub(super) fn open_tab(&mut self, tab: Tab) {
+        if tab == Tab::Settings {
+            self.open_settings(None); // a click on the tab always shows the tiles
+        }
         if self.tab != tab {
             self.tab = tab;
             self.tab_since = Instant::now();

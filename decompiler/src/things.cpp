@@ -124,15 +124,45 @@ void findPackets(const Image &img, Finder &finder, Important &important, Things 
         Code f(img, first);
         if (f.has(0, 8) && f.p[0] == 0x48 && f.p[3] == 0xE8 && c.word(10) > last) { cases = table; last = c.word(10); maker = m; }
     }
+    if (!cases) {
+        // Compiled differently now, but a function called createPacket is known, or many functions have such a list: the
+        // right one is where nearly every case makes an object ("mov rcx, rsi; call").
+        std::vector<uint32_t> look;
+        for (auto &f : important.functions)
+            if (f.name == "game::createPacket") look.push_back(f.rva);
+        Pattern jump;
+        Pattern::parse("48 63 04 81 48 01 C8 FF E0", jump);
+        for (uint32_t m : finder.matches(jump, 100000)) look.push_back(finder.owner(m));
+        uint32_t most = 100;
+        for (uint32_t fn : look) {
+            Code c(img, fn);
+            uint32_t table = 0, top = 0;
+            for (uint32_t i = 0; fn && i < 0x60 && c.has(i, 8); i++) {
+                if (c.p[i] == 0x81 && c.p[i + 1] >= 0xF8 && c.word(i + 2) < 2000) top = c.word(i + 2);
+                if (c.lea(i) && c.rel(i + 3) < img.size && !img.isCode(c.rel(i + 3))) table = c.rel(i + 3);
+            }
+            uint32_t good = 0;
+            for (uint32_t id = 0; table && id <= top; id++) {
+                uint32_t to = table + img.read<uint32_t>(table + 4 * id);
+                if (!img.isCode(to)) continue;
+                Code f(img, to);
+                for (uint32_t i = 0; i < 12 && f.has(i, 5); i++)
+                    if (f.p[i] == 0xE8 && finder.funcs.count(f.rel(i + 1))) { good++; break; }
+            }
+            if (good > most && good * 2 > top) { most = good; cases = table; last = top; maker = fn; }
+        }
+    }
     if (!cases) { important.missing.push_back("packets - the function that creates them was not found"); return; }
     name(finder, maker, "MinecraftPackets::createPacket", "packet list");
 
     for (uint32_t id = 0; id <= last; id++) {
         Code c(img, cases + img.read<uint32_t>(cases + 4 * id));
-        if (!c.has(0, 8) || c.p[0] != 0x48 || c.p[1] != 0x89 || c.p[3] != 0xE8) continue;
+        uint32_t call = 0;                                             // usually "mov rcx, rsi; call"
+        while (call < 12 && c.has(call, 8) && !(c.p[call] == 0xE8 && finder.funcs.count(c.rel(call + 1)))) call++;
+        if (call == 12 || !c.has(call, 8)) continue;
         Things::Packet p;
         p.id = (int)id;
-        p.create = c.rel(4);
+        p.create = c.rel(call + 1);
         // its class table: one whose function 1 is "return id"
         std::vector<uint32_t> look{p.create};
         std::vector<uint32_t> inside;
@@ -152,6 +182,16 @@ void findPackets(const Image &img, Finder &finder, Important &important, Things 
                 uint32_t t = f.rel(i + 3);
                 uint32_t getter = t < img.size && !img.isCode(t) ? entry(img, t, 1) : 0;
                 if (getter && returnsNumber(img, getter, id)) p.table = t;
+            }
+        }
+        for (size_t n = 0; n < look.size() && !p.table; n++) {           // the function that returns its number changed: go by the name
+            Code f(img, look[n]);
+            uint32_t len = std::min<uint32_t>(lengthOf(finder, look[n], 0x200), 0x1000);
+            for (uint32_t i = 0; i < len && f.has(i, 7) && !p.table; i++) {
+                if (!f.lea(i)) continue;
+                uint32_t t = f.rel(i + 3);
+                uint32_t getter = t < img.size && !img.isCode(t) ? entry(img, t, 1) : 0, text = getter ? entry(img, t, 2) : 0;
+                if (text && Code(img, getter).has(0, 1) && Code(img, getter).p[0] == 0xB8 && !returnedText(img, finder, text).empty()) p.table = t;
             }
         }
         if (p.table) {
@@ -224,7 +264,9 @@ void findPackets(const Image &img, Finder &finder, Important &important, Things 
     }
     const char *names[2] = {"ClientNetworkHandler", "ServerNetworkHandler"};
     for (int side = 0; side < 2; side++) {
-        if (score[side] < 7000) { important.missing.push_back(std::string(names[side]) + " - no table handles the right packets"); continue; }
+        int known = 0;                                                    // how many of the packets to go by were found at all
+        for (auto &n : side ? toServer : toClient) known += slot.count(n) > 0;
+        if (score[side] < 1000 * std::max(4, known * 6 / 10)) { important.missing.push_back(std::string(names[side]) + " - no table handles the right packets"); continue; }
         std::map<uint32_t, int> times;
         for (auto &p : things.packets)
             if (p.slot >= 0) times[entry(img, best[side], p.slot)]++;

@@ -192,6 +192,8 @@ void *cgui_items_view(int what);
 void *adopt_storage(uint8_t *storage, int which);
 void found_storage_1(void);
 void found_storage_2(void);
+void cgui_tab_render(void);
+void cgui_tab_key(int vk, uint8_t is_down);
 
 __attribute__((naked, section(".entry")))
 void cgui_entry_table(void) {
@@ -239,16 +241,26 @@ void cgui_entry_table(void) {
         ".align 8\n"
         "jmp found_storage_2\n"       /* +0xA0 */
         ".align 8\n"
+        ".float 6.0, 0.0\n"           /* +0xA8: how far down the HUD's boxes start; the Tab UI writes it */
+        "jmp cgui_tab_render\n"       /* +0xB0 */
+        ".align 8\n"
+        "jmp cgui_tab_key\n"          /* +0xB8 */
+        ".align 8\n"
         :::
     );
 }
 
+#ifdef TEST_BASE                    /* a test says where the client is */
+static uint8_t *TEST_BASE;
+static uint8_t *get_dll_base(void) { return TEST_BASE; }
+#else
 __attribute__((noinline))
 static uint8_t *get_dll_base(void) {
     uint8_t *p;
     __asm__("leaq cgui_entry_table(%%rip), %0" : "=r"(p));
     return p - CGUI_SECTION_RVA;
 }
+#endif
 
 /* ============================================================================
  * Types
@@ -3891,6 +3903,8 @@ static const char *hud_wrap(const char *s, char *out, int cap, float max_w, floa
     out[n] = '\0';
     return *s == '\n' ? s + 1 : s;
 }
+
+#include "tabui_26_71.h"
 
 static float pop_total(void *entry, float left) {
     int slot = 0;

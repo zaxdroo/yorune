@@ -84,6 +84,21 @@ def classify(path):
         elif st[k, 4] < 40: lab[cc == k] = RED if near[cc == k].mean() > 0.5 else INK
     return lab, al
 
+def pose(path):
+    """A whole-body drawing: flat ink, red and paper. No rules about where her face is, unlike classify()."""
+    im = cv2.imread(path, cv2.IMREAD_UNCHANGED); rgb = im[:, :, 2::-1].astype(np.float32); inside = im[:, :, 3] >= 128
+    soft = cv2.GaussianBlur(rgb, (0, 0), 0.7); strength = soft[:, :, 0] - soft[:, :, 2]
+    lab = np.where((strength > 58) & (soft[:, :, 0] > 118), RED, np.where(rgb.sum(-1) < 400, INK, PAPER)); lab[~inside] = INK
+    for what, most, other in ((INK, 40, RED), (RED, 60, INK), (PAPER, 9, INK)):       # printed dots, soft edges, specks
+        n, cc, st, _ = cv2.connectedComponentsWithStats(((lab == what) & inside).astype(np.uint8), connectivity=4 if what != RED else 8)
+        for k in range(1, n):
+            if st[k, 4] >= most: continue
+            m = cc == k; ring = (cv2.dilate(m.astype(np.uint8), np.ones((3, 3))) > 0) & ~m
+            if what == INK and (lab[ring] == RED).mean() > 0.7: lab[m] = RED
+            elif what == RED: lab[m] = BLUSH if (lab[ring] == PAPER).mean() > 0.7 and st[k, 4] > 6 else INK if (lab[ring] == INK).mean() > 0.4 else PAPER
+            elif what == PAPER: lab[m] = other
+    return lab, inside
+
 def shapes(mask, eps, sigma, min_area, min_hole=None):
     pad = 8; m = cv2.copyMakeBorder(mask.astype(np.uint8) * 255, pad, pad, pad, pad, cv2.BORDER_CONSTANT)
     m = (cv2.GaussianBlur(cv2.resize(m, None, fx=2, fy=2, interpolation=cv2.INTER_LINEAR), (0, 0), sigma * 2) > 127).astype(np.uint8)
@@ -100,7 +115,7 @@ def shapes(mask, eps, sigma, min_area, min_hole=None):
         res.append((r, hs))
     return res
 
-def build(name, layers, size, f):
+def build(name, layers, size, f, where=""):
     xy, tri, ring, shp = [], [], [], []
     for col, polys in layers:
         for outer, holes in polys:
@@ -116,7 +131,7 @@ def build(name, layers, size, f):
     xy = [(max(0, min(x, size[0])), max(0, min(y, size[1]))) for x, y in xy]
     def table(suffix, typ, rows):
         flat = [str(int(v)) for r in rows for v in r]
-        f.write(f"static const {typ} art_{name}_{suffix}[{len(flat)}] = {{\n")
+        f.write(f"static const {typ} art_{name}_{suffix}[{len(flat)}]{where} = {{\n")
         for i in range(0, len(flat), 24): f.write(",".join(flat[i:i+24]) + ",\n")
         f.write("};\n")
     f.write(f"#define ART_{name.upper()}_W {size[0]}.0f\n#define ART_{name.upper()}_H {size[1]}.0f\n#define ART_{name.upper()}_SHAPES {len(shp)}\n")
@@ -139,6 +154,12 @@ with open(os.path.join(W, "clickgui_art_26_71.h"), "w", newline="\n") as f:
             build("peek", [(INK, shapes(ins, 1.9, 2.0, 400, min_hole=80)), (RED, shapes((top == RED) & ins, 1.9, 1.8, 260)),
                            (PAPER, shapes((top == PAPER) & ins, 1.8, 1.3, 170, 60)), (BLUSH, shapes((top == BLUSH) & ins, 1.6, 1.0, 40))],
                   (top.shape[1], top.shape[0]), f)
+    # lying on top of the Tab UI: awake, and asleep when it has not been used for a while
+    for n in ("lounge", "nap"):
+        lab, inside = pose(os.path.join(A, "poses", f"{n}.png"))
+        build(n, [(INK, shapes(inside, 2.0, 2.0, 300, min_hole=120)), (RED, shapes((lab == RED) & inside, 2.0, 1.7, 150, 60)),
+                  (PAPER, shapes((lab == PAPER) & inside, 1.7, 1.1, 62, 40)), (BLUSH, shapes((lab == BLUSH) & inside, 1.2, 0.8, 12))],
+              (lab.shape[1], lab.shape[0]), f, ' __attribute__((section(".far")))')
     al = cv2.imread(os.path.join(A, "wordmark.png"), cv2.IMREAD_UNCHANGED)[:, :, 3]
     build("logo", [(INK, shapes(al > 128, 1.6, 2.0, 200))], (al.shape[1], al.shape[0]), f)
     # the cat-eared O by itself, as the icon on pop-ups

@@ -1684,7 +1684,7 @@ def main():
         cgui_raw = f.read()
     assert OLD_NAME.upper() not in cgui_raw.upper(), "menu blob is out of date, run build_menu.sh"
     CGUI_VA = HBEXT_VA + HBEXT_SIZE  # 0x428000
-    CGUI_SIZE = 0x58000              # the menu, the extra modules at 0x34000 and the bots at 0x40000 (the build scripts check that they do not meet)
+    CGUI_SIZE = 0x78000              # the menu, the extra modules at 0x34000, the bots at 0x40000, your own modules at 0x60000 and drawings for the menu at 0x70000 (the build scripts check that they do not meet)
     assert len(cgui_raw) <= CGUI_SIZE, f"clickgui_sidebar_26_71.bin too large: {len(cgui_raw)}"
     cgui_padded = bytearray(cgui_raw + b"\x00" * (CGUI_SIZE - len(cgui_raw)))
 
@@ -1699,14 +1699,25 @@ def main():
     BOTS_OFF = 0x40000
     with open(os.path.join(WORKSPACE, "yorune_bots_26_71.bin"), "rb") as f:
         bots = f.read()
-    assert EXTRAS_OFF + len(extras) <= BOTS_OFF and BOTS_OFF + len(bots) <= CGUI_SIZE, "the bots do not fit"
+    OWN_OFF = 0x60000
+    assert EXTRAS_OFF + len(extras) <= BOTS_OFF and BOTS_OFF + len(bots) <= OWN_OFF, "the bots do not fit"
     cgui_padded[BOTS_OFF:BOTS_OFF + len(bots)] = bots
+    # the modules you write yourself in the launcher (yorune_own_26_71.c, build_own.sh)
+    with open(os.path.join(WORKSPACE, "yorune_own_26_71.bin"), "rb") as f:
+        own = f.read()
+    ART_OFF = 0x70000
+    assert OWN_OFF + len(own) <= ART_OFF, "your own modules do not fit"
+    with open(os.path.join(WORKSPACE, "clickgui_sidebar_26_71_art.bin"), "rb") as f:
+        art = f.read()
+    assert ART_OFF + len(art) <= CGUI_SIZE, "the drawings do not fit"
+    cgui_padded[ART_OFF:ART_OFF + len(art)] = art
+    cgui_padded[OWN_OFF:OWN_OFF + len(own)] = own
     reg_va = 0x1801EC773
     patch_bytes(
         buf, reloc_ranges, va_to_file_off(pe, reg_va),
         b"\xE8" + struct.pack("<i", (B_BASE + HBEXT_VA + 0x80) - (reg_va + 5)),
-        b"\xE8" + struct.pack("<i", (B_BASE + CGUI_VA + BOTS_OFF) - (reg_va + 5)),
-        "ModuleManager::initModules tail -> bots_register (which first runs extras_register and automace_register) @ 0x1801ec773",
+        b"\xE8" + struct.pack("<i", (B_BASE + CGUI_VA + OWN_OFF) - (reg_va + 5)),
+        "ModuleManager::initModules tail -> own_register (which first runs bots_register, extras_register and automace_register) @ 0x1801ec773",
         manifest["null_safety_guards"],
     )
 
@@ -1805,6 +1816,17 @@ def main():
     check_no_reloc_overlap(reloc_ranges, o_after, 6, "after each game screen -> cgui_after_screen_tramp")
     hud_patch(0x180052694, b"\xff\x15\xb6\x5d\x36\x00",
               b"\xe8" + struct.pack("<i", CGUI + 0x68 - 0x180052699) + b"\x90", "after each game screen -> cgui_after_screen_tramp")
+    # Tab UI: ours is drawn and gets the keys instead of the client's old one, still switched with the HUD's "TabGui".
+    for va, old, entry, what in [
+        (0x180053196, 0x1801F42F0, 0xB0, "TabGui::render call -> cgui_tab_render"),
+        (0x1800AFA11, 0x1801F4A50, 0xB8, "TabGui key released call -> cgui_tab_key"),
+        (0x1800AFAA3, 0x1801F4A50, 0xB8, "TabGui key pressed call -> cgui_tab_key"),
+    ]:
+        check_no_reloc_overlap(reloc_ranges, va_to_file_off(pe, va), 5, what)
+        hud_patch(va, b"\xe8" + struct.pack("<i", old - (va + 5)), b"\xe8" + struct.pack("<i", CGUI + entry - (va + 5)), what)
+    # The HUD's FPS, coordinates ... boxes start six rows down, below the old one: read that number from where ours writes it.
+    hud_patch(0x1801D6D4B, bytes.fromhex("f3440f1005") + struct.pack("<i", 0x1802FE868 - 0x1801D6D54),
+              bytes.fromhex("f3440f1005") + struct.pack("<i", CGUI + 0xA8 - 0x1801D6D54), "HUD boxes start below the Tab UI")
     # Mouse cancel gate: swallow Minecraft clicks/scrolls whenever the main-menu Yorune menu or button is hit.
     o_mblk = va_to_file_off(pe, 0x1800AFD6F)
     check_no_reloc_overlap(reloc_ranges, o_mblk, 16, "mouse cancel gate -> cgui_should_block_mouse")

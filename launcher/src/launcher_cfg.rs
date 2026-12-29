@@ -34,6 +34,28 @@ pub struct LauncherConfig {
     pub news: bool,
     /// The newest story when the news were last opened.
     pub news_seen: String,
+    pub news_turn: u8,  // 0 = never, 1 = fast, 2 = normal, 3 = slow
+    pub news_about: u8, // 0 = all, 1 = updates of the game, 2 = the rest
+    pub check_every: u8, // 0 = 10 minutes, 1 = 30, 2 = 2 hours
+
+    // The window
+    pub window_size: [f32; 2],
+    pub ui_size: f32, // 1 = normal
+    pub start_full: bool,
+    pub was_full: bool,
+    pub keep_size: bool,
+    pub on_top: bool,
+
+    pub side_mascot: bool,
+    pub mascot_naps: bool,
+    pub minimize_on_load: bool,
+    pub start_page: u8, // 0 = Play, 1 = Modules, 2 = News, 3 = the last one
+    pub last_page: u8,
+
+    // Your own modules
+    pub own_modules: bool,
+    pub editor_size: u8, // 0 = small, 1 = normal, 2 = big
+    pub editor_help: bool,
 }
 
 impl Default for LauncherConfig {
@@ -86,6 +108,23 @@ impl Default for LauncherConfig {
             layout: 0,
             news: true,
             news_seen: String::new(),
+            news_turn: 2,
+            news_about: 0,
+            check_every: 1,
+            window_size: [1160.0, 700.0],
+            ui_size: 1.0,
+            start_full: false,
+            was_full: false,
+            keep_size: true,
+            on_top: false,
+            side_mascot: true,
+            mascot_naps: true,
+            minimize_on_load: false,
+            start_page: 0,
+            last_page: 0,
+            own_modules: true,
+            editor_size: 1,
+            editor_help: true,
         }
     }
 }
@@ -106,6 +145,22 @@ impl LauncherConfig {
             crate::logbook::warn("Settings", format!("launcher.json could not be understood, so everything is as new: {e}"));
             Self::default()
         });
+        cfg.tidy();
+        cfg
+    }
+
+    /// Settings that were saved into a file.
+    pub fn from_file(path: &std::path::Path) -> Option<Self> {
+        let raw: serde_json::Value = serde_json::from_str(&fs::read_to_string(path).ok()?).ok()?;
+        raw.get("launcher_theme")?; // any other file would count as "everything as new"
+        let mut cfg: Self = serde_json::from_value(raw).ok()?;
+        cfg.tidy();
+        Some(cfg)
+    }
+
+    /// Nothing outside of its limits, whatever the file says.
+    fn tidy(&mut self) {
+        let cfg = self;
         if cfg.scan_dirs.is_empty() {
             cfg.scan_dirs = Self::default().scan_dirs;
         }
@@ -115,7 +170,15 @@ impl LauncherConfig {
         cfg.border_weight = cfg.border_weight.min(2);
         cfg.language = cfg.language.min(7);
         cfg.layout = cfg.layout.min(1);
-        cfg
+        let sane = |v: f32, low: f32, high: f32, normal: f32| if v.is_finite() { v.clamp(low, high) } else { normal };
+        cfg.window_size = [sane(cfg.window_size[0], 700.0, 8000.0, 1160.0), sane(cfg.window_size[1], 434.0, 5000.0, 700.0)];
+        cfg.ui_size = sane(cfg.ui_size, 0.8, 1.4, 1.0);
+        cfg.halftone_strength = sane(cfg.halftone_strength, 0.25, 1.8, 1.0);
+        cfg.news_turn = cfg.news_turn.min(3);
+        cfg.news_about = cfg.news_about.min(2);
+        cfg.check_every = cfg.check_every.min(2);
+        cfg.start_page = cfg.start_page.min(3);
+        cfg.editor_size = cfg.editor_size.min(2);
     }
 
     /// Every setting by name, for the log.

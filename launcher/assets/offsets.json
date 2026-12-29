@@ -1,0 +1,1100 @@
+{
+"LayeredAbilities.f.178": [
+"Abilities.flying",
+"byte",
+"1 while you fly.",
+true
+],
+"LayeredAbilities.f.174": [
+"Abilities.flying.type",
+"byte",
+"Which kind of value stands beside it.",
+true
+],
+"LayeredAbilities.f.1a8": [
+"Abilities.flySpeed",
+"float",
+"How fast you fly, normally 0.05.",
+true
+],
+"LayeredAbilities.f.1a4": [
+"Abilities.flySpeed.type",
+"byte",
+"Which kind of value stands beside it.",
+true
+],
+"LayeredAbilities.f.184": [
+"Abilities.mayFly",
+"byte",
+"1 when you are allowed to fly.",
+true
+],
+"LayeredAbilities.f.180": [
+"Abilities.mayFly.type",
+"byte",
+"Which kind of value stands beside it.",
+true
+],
+"LocalPlayer.f.250": [
+"Actor.box",
+"pointer",
+"Its hitbox, all floats: +0x0 lowest x, y, z; +0xC highest x, y, z; +0x18 width, +0x1C height.",
+true
+],
+"LocalPlayer.f.240": [
+"Actor.categories",
+"int",
+"What kind it is, as bits: 1 = player, 2 = mob, 0x400 = item on the ground.",
+true
+],
+"LocalPlayer.f.1f0": [
+"Actor.dimension",
+"pointer",
+"The dimension it is in.",
+true
+],
+"LocalPlayer.f.150": [
+"Actor.entityData",
+"pointer",
+"Synced values of the actor, such as its name and flags.",
+true
+],
+"LocalPlayer.f.18": [
+"Actor.entityId",
+"int",
+"The actor's number in the registry.",
+true
+],
+"LocalPlayer.v.170": [
+"Actor.function46",
+"function",
+"Asked by modules that pick targets. Its exact meaning isn't known.",
+false
+],
+"LocalPlayer.v.188": [
+"Actor.function49",
+"function",
+"Asked by modules that pick targets. Its exact meaning isn't known.",
+false
+],
+"LocalPlayer.v.198": [
+"Actor.function51",
+"function",
+"Asked by modules that pick targets. Its exact meaning isn't known.",
+false
+],
+"LocalPlayer.v.4d8": [
+"Actor.getArmorValue",
+"function",
+"How many armour points it wears.",
+true
+],
+"sig.4": [
+"Actor.getAttachPos",
+"address",
+"Where something hangs on an actor, such as its eyes or its feet.",
+true
+],
+"LocalPlayer.f.1c4": [
+"Actor.hurtTime",
+"int",
+"10 when it was just hurt, then counts down to 0. It can't be hurt again before that.",
+true
+],
+"sig.49": [
+"Actor.isRemoved",
+"address",
+"Is an actor gone?",
+true
+],
+"LocalPlayer.f.200": [
+"Actor.level",
+"pointer",
+"The world (Level) it is in.",
+true
+],
+"LocalPlayer.f.10": [
+"Actor.registry",
+"pointer",
+"The list of everything alive in the world. Components of an actor are looked up in it with its entity id.",
+true
+],
+"LocalPlayer.f.299": [
+"Actor.removed",
+"byte",
+"1 when it is being taken out of the world. Don't use it any more then.",
+true
+],
+"LocalPlayer.f.258": [
+"Actor.rotation",
+"pointer",
+"Where it looks, floats in degrees: +0x0 up and down (pitch), +0x4 around (yaw).",
+true
+],
+"sig.7": [
+"Actor.save",
+"address",
+"Writes everything about an actor down.",
+true
+],
+"LocalPlayer.f.248": [
+"Actor.state",
+"pointer",
+"Position and speed, all floats: +0x0 x, +0x4 y (eyes), +0x8 z; +0xC the same a tick ago; +0x18 speed x, +0x1C speed y, +0x20 speed z.",
+true
+],
+"LocalPlayer.f.1c0": [
+"Actor.tickCount",
+"int",
+"How many ticks it has lived. 20 are one second.",
+true
+],
+"LocalPlayer.f.48c": [
+"Actor.value48C",
+"int",
+"Read by one module; its exact meaning isn't known.",
+true
+],
+"sig.75": [
+"Blocks.drawInWorld",
+"address",
+"Draws one block. Xray changes what comes out.",
+true
+],
+"sig.25": [
+"Chat.send",
+"address",
+"Runs when you send a chat message. The client's own commands start here.",
+true
+],
+"ClientInstance.f.488": [
+"ClientInstance.cameraRightX",
+"float",
+"Which way is right for the camera: x.",
+true
+],
+"ClientInstance.f.490": [
+"ClientInstance.cameraRightZ",
+"float",
+"Which way is right for the camera: z.",
+true
+],
+"ClientInstance.f.5b0": [
+"ClientInstance.cursor",
+"float",
+"Where the mouse is on the screen: two floats.",
+true
+],
+"ClientInstance.f.4a0": [
+"ClientInstance.fovX",
+"float",
+"How wide the view is.",
+false
+],
+"ClientInstance.f.4a8": [
+"ClientInstance.fovY",
+"float",
+"How high the view is.",
+true
+],
+"ClientInstance.v.6a0": [
+"ClientInstance.function212",
+"function",
+"Used by the client.",
+true
+],
+"ClientInstance.v.68": [
+"ClientInstance.getLocalPlayer",
+"function",
+"Gives you.",
+true
+],
+"ClientInstance.f.678": [
+"ClientInstance.guiData",
+"pointer",
+"The screen: +0x40 its real size, +0x50 its size in the game's own units, two floats each.",
+true
+],
+"ClientInstance.f.1f0": [
+"ClientInstance.levelRenderer",
+"pointer",
+"What draws the world.",
+true
+],
+"ClientInstance.f.400": [
+"ClientInstance.matrixStack.changed",
+"byte",
+"1 when a drawing position was changed.",
+true
+],
+"ClientInstance.f.3e0": [
+"ClientInstance.matrixStack.first",
+"int",
+"Part of the list of drawing positions.",
+true
+],
+"ClientInstance.f.3d0": [
+"ClientInstance.matrixStack.map",
+"pointer",
+"Drawing positions, kept as a list.",
+true
+],
+"ClientInstance.f.3d8": [
+"ClientInstance.matrixStack.mapSize",
+"int",
+"Part of the list of drawing positions.",
+true
+],
+"ClientInstance.f.3e8": [
+"ClientInstance.matrixStack.size",
+"int",
+"How many drawing positions there are.",
+true
+],
+"ClientInstance.f.1e0": [
+"ClientInstance.minecraft",
+"pointer",
+"The Minecraft object with the timers.",
+true
+],
+"ClientInstance.f.1d0": [
+"ClientInstance.minecraftGame",
+"pointer",
+"The program itself (MinecraftGame).",
+true
+],
+"ClientInstance.f.eb0": [
+"ClientInstance.options",
+"pointer",
+"The game's settings.",
+true
+],
+"ClientInstance.f.200": [
+"ClientInstance.packetSender",
+"pointer",
+"What packets are sent to the server with.",
+true
+],
+"ClientInstance.f.210": [
+"ClientInstance.value210",
+"pointer",
+"Used by the client. Its exact meaning isn't known.",
+false
+],
+"ClientInstance.f.388": [
+"ClientInstance.value388",
+"pointer",
+"Used by the client; its exact meaning isn't known.",
+true
+],
+"ClientInstance.f.e00": [
+"ClientInstance.valueE00",
+"pointer",
+"Used by the client; its exact meaning isn't known.",
+true
+],
+"ClientInstance.f.448": [
+"ClientInstance.viewMatrix",
+"float",
+"Sixteen floats that turn places in the world into places on the screen.",
+true
+],
+"sig.35": [
+"Dimension.getTimeOfDay",
+"address",
+"How late it is.",
+true
+],
+"game.alloc": [
+"game.allocate",
+"address",
+"Asks the game for memory.",
+true
+],
+"game.create_packet": [
+"game.createPacket",
+"address",
+"Makes an empty packet of some kind.",
+true
+],
+"game.item_icon": [
+"game.drawItem",
+"address",
+"Draws an item in a menu.",
+true
+],
+"game.mesh_textured": [
+"game.drawPictureShape",
+"address",
+"Draws a finished shape with a picture on it.",
+true
+],
+"game.mesh_plain": [
+"game.drawShape",
+"address",
+"Draws a finished shape.",
+true
+],
+"game.free": [
+"game.free",
+"address",
+"Gives memory back to the game.",
+true
+],
+"game.break_speed": [
+"game.getDestroySpeed",
+"address",
+"How much of a block breaks in one tick, with what you hold.",
+true
+],
+"game.game_type": [
+"game.getGameType",
+"address",
+"Survival, creative and so on.",
+true
+],
+"game.item_name": [
+"game.getItemName",
+"address",
+"The name of an item.",
+true
+],
+"game.max_stack": [
+"game.getMaxStack",
+"address",
+"How many of an item fit in one place.",
+true
+],
+"game.mesh_query": [
+"game.meshFields",
+"address",
+"Extra values of a shape.",
+true
+],
+"game.mesh_free": [
+"game.meshFree",
+"address",
+"Throws a shape away.",
+true
+],
+"game.mesh_text": [
+"game.meshText",
+"address",
+"A text in the game that helps to find the drawing.",
+true
+],
+"game.save_enchants": [
+"game.saveEnchants",
+"address",
+"Writes an item's enchantments.",
+true
+],
+"game.tess_end": [
+"game.tessellatorEnd",
+"address",
+"Finishes a shape.",
+true
+],
+"GameMode.v.78": [
+"GameMode.attack",
+"function",
+"Hits an actor.",
+true
+],
+"GameMode.v.30": [
+"GameMode.buildBlock",
+"function",
+"Puts down the block in the hand.",
+true
+],
+"GameMode.v.18": [
+"GameMode.continueDestroyBlock",
+"function",
+"Goes on digging, once every tick.",
+true
+],
+"GameMode.v.10": [
+"GameMode.destroyBlock",
+"function",
+"Breaks a block.",
+false
+],
+"GameMode.f.8": [
+"GameMode.player",
+"pointer",
+"The player it belongs to.",
+true
+],
+"GameMode.v.80": [
+"GameMode.releaseUsingItem",
+"function",
+"Lets go of a bow and the like.",
+true
+],
+"GameMode.v.8": [
+"GameMode.startDestroyBlock",
+"function",
+"Begins digging a block.",
+true
+],
+"GameMode.v.20": [
+"GameMode.stopDestroyBlock",
+"function",
+"Stops digging.",
+true
+],
+"GameRenderer.f.440": [
+"GameRenderer.projection",
+"float",
+"Sixteen floats: how the view is squeezed onto the screen.",
+true
+],
+"sig.51": [
+"GuiData.displayMessage",
+"address",
+"Writes a line into the chat that only you see.",
+true
+],
+"game.drop_slot": [
+"Inventory.dropSlot",
+"address",
+"Throws a stack out of your inventory.",
+true
+],
+"Item.f.220": [
+"Item.allowOffHand",
+"byte",
+"1 when the item may go into the other hand.",
+true
+],
+"Item.v.1c8": [
+"Item.getArmorValue",
+"function",
+"How many armour points it gives.",
+true
+],
+"Item.v.120": [
+"Item.getAttackDamage",
+"function",
+"How hard it hits.",
+true
+],
+"Item.v.118": [
+"Item.getMaxDamage",
+"function",
+"How many uses it has when it is new.",
+true
+],
+"key.AbilitiesComponent": [
+"key.Abilities",
+"key",
+"Flying, building and so on. Looked up in the registry with this key.",
+true
+],
+"key.ActorDataFlagComponent": [
+"key.ActorDataFlag",
+"key",
+"Flags like sneaking and burning. Looked up in the registry with this key.",
+true
+],
+"key.ActorDefinitionIdentifierComponent": [
+"key.ActorDefinitionIdentifier",
+"key",
+"Its name, such as minecraft:zombie. Looked up in the registry with this key.",
+true
+],
+"key.ActorEquipmentComponent": [
+"key.ActorEquipment",
+"key",
+"What it holds and wears. Looked up in the registry with this key.",
+true
+],
+"key.ActorGameTypeComponent": [
+"key.ActorGameType",
+"key",
+"Its game mode. Looked up in the registry with this key.",
+true
+],
+"key.ActorHeadRotationComponent": [
+"key.ActorHeadRotation",
+"key",
+"Where the head is turned, in degrees. Looked up in the registry with this key.",
+true
+],
+"key.ActorOwnerComponent": [
+"key.ActorOwner",
+"key",
+"Leads from the number to the actor itself. Looked up in the registry with this key.",
+true
+],
+"key.ActorTypeComponent": [
+"key.ActorType",
+"key",
+"What it is: a number, 319 for players. Looked up in the registry with this key.",
+true
+],
+"key.ActorUniqueIDComponent": [
+"key.ActorUniqueID",
+"key",
+"Its number that stays the same. Looked up in the registry with this key.",
+true
+],
+"key.AttributesComponent": [
+"key.Attributes",
+"key",
+"Health, hunger, speed and so on. Looked up in the registry with this key.",
+true
+],
+"key.BlockMovementSlowdownMultiplierComponent": [
+"key.BlockMovementSlowdownMultiplier",
+"key",
+"How much cobwebs and the like slow it down. Looked up in the registry with this key.",
+true
+],
+"key.BlockSourceComponent": [
+"key.BlockSource",
+"key",
+"Which blocks are around it. Looked up in the registry with this key.",
+true
+],
+"key.FallDistanceComponent": [
+"key.FallDistance",
+"key",
+"How far it has fallen, a float. Looked up in the registry with this key.",
+true
+],
+"key.HorizontalCollisionFlagComponent": [
+"key.HorizontalCollisionFlag",
+"key",
+"Whoever has it runs against a wall. Looked up in the registry with this key.",
+true
+],
+"key.InsideBlockComponent": [
+"key.InsideBlock",
+"key",
+"Which block it is in. Looked up in the registry with this key.",
+true
+],
+"key.MaxAutoStepComponent": [
+"key.MaxAutoStep",
+"key",
+"How high it steps up without jumping, a float. Looked up in the registry with this key.",
+true
+],
+"key.MobBodyRotationComponent": [
+"key.MobBodyRotation",
+"key",
+"Where the body is turned, in degrees. Looked up in the registry with this key.",
+true
+],
+"key.MobEffectsComponent": [
+"key.MobEffects",
+"key",
+"Potion effects. Looked up in the registry with this key.",
+true
+],
+"key.MoveInputComponent": [
+"key.MoveInput",
+"key",
+"The movement keys: +0x24 left, +0x28 ahead, as floats. Looked up in the registry with this key.",
+true
+],
+"key.OnGroundFlagComponent": [
+"key.OnGroundFlag",
+"key",
+"Whoever has it stands on the ground. Looked up in the registry with this key.",
+true
+],
+"key.PlayerComponent": [
+"key.Player",
+"key",
+"Whoever has it is a player. Looked up in the registry with this key.",
+true
+],
+"key.RenderPositionComponent": [
+"key.RenderPosition",
+"key",
+"Where it is drawn, smoother than its position. Looked up in the registry with this key.",
+true
+],
+"key.RuntimeIDComponent": [
+"key.RuntimeID",
+"key",
+"Its number for the server. Looked up in the registry with this key.",
+true
+],
+"key.UserEntityIdentifierComponent": [
+"key.UserEntityIdentifier",
+"key",
+"The player's name and account. Looked up in the registry with this key.",
+true
+],
+"key.VehicleComponent": [
+"key.Vehicle",
+"key",
+"Who rides on it. Looked up in the registry with this key.",
+true
+],
+"key.WasInWaterFlagComponent": [
+"key.WasInWaterFlag",
+"key",
+"Whoever has it is in water. Looked up in the registry with this key.",
+true
+],
+"Level.v.1f0": [
+"Level.fetchEntity",
+"function",
+"Finds an actor by its id.",
+true
+],
+"Level.v.230": [
+"Level.function70",
+"function",
+"Used by one module.",
+true
+],
+"Level.v.410": [
+"Level.getTime",
+"function",
+"The time in the world.",
+true
+],
+"Level.f.1e8": [
+"Level.hitResult",
+"pointer",
+"What you are looking at.",
+true
+],
+"Level.f.198": [
+"Level.itemRegistry",
+"pointer",
+"The list of all items in the game.",
+true
+],
+"Level.f.1a0": [
+"Level.itemRegistryOwner",
+"pointer",
+"Keeps the list of items loaded.",
+true
+],
+"Level.f.4e0": [
+"Level.playerList",
+"pointer",
+"Everyone who is in the world.",
+true
+],
+"sig.26": [
+"Level.tick",
+"address",
+"Runs 20 times a second. This is what makes modules run.",
+true
+],
+"Level.f.2b0": [
+"Level.value2B0",
+"pointer",
+"Used by the client.",
+true
+],
+"Level.f.300": [
+"Level.value300",
+"pointer",
+"Used by one module.",
+true
+],
+"Level.f.4c0": [
+"Level.value4C0",
+"pointer",
+"Used by one module.",
+true
+],
+"Level.f.90": [
+"Level.value90",
+"pointer",
+"Used by six modules; its exact meaning isn't known.",
+true
+],
+"LevelData.f.5e8": [
+"LevelData.overrides.buckets",
+"pointer",
+"Part of that list.",
+true
+],
+"LevelData.f.5d8": [
+"LevelData.overrides.first",
+"pointer",
+"Settings that replace the ones above.",
+true
+],
+"LevelData.f.600": [
+"LevelData.overrides.mask",
+"int",
+"Part of that list.",
+true
+],
+"LevelData.f.5a8": [
+"LevelData.values.buckets",
+"pointer",
+"Part of that list.",
+true
+],
+"LevelData.f.598": [
+"LevelData.values.first",
+"pointer",
+"The world's rules and settings, kept as a list.",
+true
+],
+"LevelData.f.5c0": [
+"LevelData.values.mask",
+"int",
+"Part of that list.",
+true
+],
+"LevelRenderer.f.488": [
+"LevelRenderer.levelRendererPlayer",
+"pointer",
+"The part of the drawing that follows you.",
+true
+],
+"LevelRendererPlayer.f.654": [
+"LevelRendererPlayer.origin",
+"float",
+"Where the camera is: three floats.",
+true
+],
+"LocalPlayer.v.410": [
+"LocalPlayer.function130",
+"function",
+"Used by one module.",
+true
+],
+"LocalPlayer.v.5d8": [
+"LocalPlayer.function187",
+"function",
+"Used by one module.",
+true
+],
+"LocalPlayer.v.690": [
+"LocalPlayer.function210",
+"function",
+"Used by three modules.",
+true
+],
+"LocalPlayer.v.6a8": [
+"LocalPlayer.function213",
+"function",
+"Used by one module.",
+true
+],
+"LocalPlayer.v.270": [
+"LocalPlayer.function78",
+"function",
+"Used by one chat command. Its exact meaning isn't known.",
+false
+],
+"LocalPlayer.v.338": [
+"LocalPlayer.hook103",
+"function",
+"One of the functions the client listens to.",
+true
+],
+"LocalPlayer.v.3c8": [
+"LocalPlayer.hook121",
+"function",
+"One of the functions the client listens to.",
+true
+],
+"LocalPlayer.v.598": [
+"LocalPlayer.hook179",
+"function",
+"One of the functions the client listens to.",
+true
+],
+"LocalPlayer.v.c0": [
+"LocalPlayer.hook24",
+"function",
+"One of the functions the client listens to.",
+true
+],
+"LocalPlayer.v.c8": [
+"LocalPlayer.hook25",
+"function",
+"One of the functions the client listens to.",
+true
+],
+"LocalPlayer.v.f8": [
+"LocalPlayer.hook31",
+"function",
+"One of the functions the client listens to.",
+true
+],
+"LocalPlayer.v.310": [
+"LocalPlayer.hook98",
+"function",
+"One of the functions the client listens to.",
+true
+],
+"LocalPlayer.v.470": [
+"LocalPlayer.setSprinting",
+"function",
+"Starts or stops sprinting.",
+true
+],
+"LocalPlayer.v.368": [
+"LocalPlayer.swing",
+"function",
+"Swings the arm.",
+true
+],
+"Minecraft.f.130": [
+"Minecraft.entityRegistry",
+"pointer",
+"The registry of the server inside the game.",
+false
+],
+"Minecraft.f.e0": [
+"Minecraft.gameSession",
+"pointer",
+"The world that is running.",
+true
+],
+"Minecraft.f.100": [
+"Minecraft.realTimer",
+"pointer",
+"How fast your screen's timer runs: a float at +0x0, normally 20.",
+true
+],
+"Minecraft.f.f8": [
+"Minecraft.simulationTimer",
+"pointer",
+"How fast the world runs: a float at +0x0, normally 20.",
+true
+],
+"MinecraftGame.f.200": [
+"MinecraftGame.canUseKeys",
+"byte",
+"1 while you play, 0 while a menu is open.",
+true
+],
+"MinecraftGame.f.1c8": [
+"MinecraftGame.chatFilter",
+"pointer",
+"What the NoFilter module changes.",
+true
+],
+"MinecraftGame.f.9f8": [
+"MinecraftGame.clientInstances",
+"pointer",
+"The list with your ClientInstance in it.",
+true
+],
+"MinecraftGame.f.760": [
+"MinecraftGame.fonts",
+"pointer",
+"The game's fonts.",
+true
+],
+"MinecraftGame.v.440": [
+"MinecraftGame.function136",
+"function",
+"Used by the client.",
+true
+],
+"MinecraftGame.f.1680": [
+"MinecraftGame.gameRenderer",
+"pointer",
+"What draws everything.",
+true
+],
+"MinecraftGame.v.438": [
+"MinecraftGame.hook135",
+"function",
+"One of the functions the client listens to.",
+true
+],
+"MinecraftGame.v.328": [
+"MinecraftGame.isLoading",
+"function",
+"Is the game still loading?",
+true
+],
+"MinecraftGame.f.16b8": [
+"MinecraftGame.serverInstance",
+"pointer",
+"The server inside the game, while you play in your own world.",
+true
+],
+"MinecraftGame.f.6c8": [
+"MinecraftGame.textures",
+"pointer",
+"All loaded pictures.",
+true
+],
+"MinecraftGame.f.6d0": [
+"MinecraftGame.texturesOwner",
+"pointer",
+"Keeps the pictures loaded.",
+true
+],
+"sig.86": [
+"MinecraftGame.tick",
+"address",
+"Runs once for every picture on the screen.",
+true
+],
+"MinecraftGame.f.278": [
+"MinecraftGame.xuid",
+"text",
+"The number of your Xbox account.",
+true
+],
+"MinecraftGame.f.288": [
+"MinecraftGame.xuidLength",
+"int",
+"How long that text is.",
+true
+],
+"MinecraftGame.f.290": [
+"MinecraftGame.xuidRoom",
+"int",
+"How much room that text has.",
+true
+],
+"sig.67": [
+"Mouse.update",
+"address",
+"Reads your mouse.",
+true
+],
+"sig.29": [
+"MoveInput.tick",
+"address",
+"Reads your movement keys.",
+true
+],
+"PacketSender.v.20": [
+"PacketSender.sendToServer",
+"function",
+"Sends a packet to the server.",
+true
+],
+"sig.79": [
+"Player.attack",
+"address",
+"A player hits something.",
+true
+],
+"LocalPlayer.f.640": [
+"Player.creativeItems",
+"pointer",
+"The start of the list of all items in the creative inventory.",
+true
+],
+"LocalPlayer.f.b62": [
+"Player.destroyingBlock",
+"byte",
+"1 while it is digging. The game stops the digging by itself when this is 1 and no mouse button is held.",
+true
+],
+"LocalPlayer.f.ae0": [
+"Player.gameMode",
+"pointer",
+"Its GameMode object: digging, building, attacking.",
+true
+],
+"LocalPlayer.f.5f8": [
+"Player.supplies",
+"pointer",
+"Hotbar and inventory: +0x10 chosen slot (0 to 8), +0xB8 the inventory itself.",
+true
+],
+"LocalPlayer.f.ab0": [
+"Player.transactionManager",
+"pointer",
+"Handles moving items between slots.",
+true
+],
+"LocalPlayer.f.5e0": [
+"Player.value5E0",
+"pointer",
+"Set when a player is made. Its exact meaning isn't known.",
+false
+],
+"LocalPlayer.f.af8": [
+"Player.valueAF8",
+"pointer",
+"Set when a player is made. Its exact meaning isn't known.",
+false
+],
+"PackA.v.28": [
+"ResourcePack.read",
+"function",
+"Reads a file from a pack.",
+false
+],
+"PackB.v.28": [
+"ResourcePack.readOther",
+"function",
+"Reads a file from another kind of pack.",
+false
+],
+"ScreenContext.f.b0": [
+"ScreenContext.tessellator",
+"pointer",
+"What shapes are drawn with.",
+true
+],
+"ServerInstance.f.c0": [
+"ServerInstance.minecraft",
+"pointer",
+"The server's own Minecraft object.",
+true
+],
+"SurvivalMode.v.50": [
+"SurvivalMode.getPickRange",
+"function",
+"How far you can reach. The Reach module changes it.",
+false
+],
+"UiContext.v.38": [
+"UiContext.drawImage",
+"function",
+"Draws a picture.",
+false
+],
+"UiContext.v.40": [
+"UiContext.drawNineslice",
+"function",
+"Draws a frame that can be any size.",
+false
+],
+"UiContext.v.28": [
+"UiContext.drawText",
+"function",
+"Writes text.",
+false
+],
+"UiContext.v.48": [
+"UiContext.flushImages",
+"function",
+"Puts the drawn pictures on the screen.",
+false
+],
+"UiContext.v.30": [
+"UiContext.flushText",
+"function",
+"Puts the written text on the screen.",
+false
+],
+"UiContext.v.100": [
+"UiContext.function32",
+"function",
+"Its exact meaning isn't known.",
+false
+],
+"WorldGenerator.v.188": [
+"WorldGenerator.getBiomeSource",
+"function",
+"Which biome is where.",
+true
+]
+}

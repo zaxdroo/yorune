@@ -2,6 +2,7 @@
 # Photographs the launcher's screens with its own empty settings.  shots.sh <out.png> [update]
 S=$(mktemp -d); mkdir -p $S/data $S/out; X="$(cd "$(dirname "$0")" && pwd)/target/shots/release/yorune-launcher.exe"
 [ "$2" = pages ] && export YORUNE_SHOTS_PAGES=1 && mkdir -p $S/data/Yorune/Configs && cp "${3:-/dev/null}" $S/data/Yorune/Configs/default.conf
+[ "$2" = create ] && { export YORUNE_SHOTS_CREATE=1; cp "${3:-../Yorune_26_71.dll}" $S/Yorune_26_71.dll; }
 [ "$2" = news ] && export YORUNE_SHOTS_NEWS=1
 [ "$2" = update ] && export YORUNE_SHOTS_UPDATE=1
 if [ "$2" = logs ]; then      # shots.sh <out.png> logs <folder with logs.txt, YoruneStandIn.exe and a .dll> <folder to copy the logs to>
@@ -20,7 +21,7 @@ from PIL import Image
 ims=[]
 for f in sorted(glob.glob(sys.argv[1]+"/*.rgba")):
     w,h=map(int,re.search(r"_(\d+)x(\d+)",f).groups()); ims.append(Image.frombytes("RGBA",(w,h),open(f,"rb").read()).convert("RGB"))
-W=max(i.width for i in ims); H=max(i.height for i in ims); ims=ims[:14]; s=Image.new("RGB",(W*2,H*((len(ims)+1)//2)),"gray")
+W=max(i.width for i in ims); H=max(i.height for i in ims); ims=ims[:16]; s=Image.new("RGB",(W*2,H*((len(ims)+1)//2)),"gray")
 for k,i in enumerate(ims): s.paste(i,((k%2)*W,(k//2)*H))
 s.save(sys.argv[2]); print(s.size)
 PY

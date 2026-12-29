@@ -114,6 +114,15 @@ Given!¦¡Entregado!¦Entregue!¦Donné !¦Erhalten!¦Выдано!¦已给予!�
 Enchanted!¦¡Encantado!¦Encantado!¦Enchanté !¦Verzaubert!¦Зачаровано!¦已附魔!¦付与しました!
 Hold an item first¦Sostén antes un objeto¦Segure antes um item¦Tiens d'abord un objet¦Halte zuerst ein Item¦Возьмите предмет в руку¦请先手持物品¦先にアイテムを持ってください
 LMB Pick  |  RMB Take  |  Ctrl+F Search¦Izq. Elegir  |  Der. Tomar  |  Ctrl+F Buscar¦Esq. Escolher  |  Dir. Pegar  |  Ctrl+F Buscar¦Clic G Choisir  |  Clic D Prendre  |  Ctrl+F Chercher¦LMT Wählen  |  RMT Nehmen  |  Strg+F Suchen¦ЛКМ Выбрать  |  ПКМ Взять  |  Ctrl+F Поиск¦左键 选择  |  右键 获取  |  Ctrl+F 搜索¦左 選択  |  右 入手  |  Ctrl+F 検索
+On¦Encendido¦Ligado¦Activé¦An¦Вкл¦开启¦オン
+On/off¦Activar¦Ligar¦Activer¦An/Aus¦Вкл/выкл¦开关¦オン/オフ
+Hold¦Mantén¦Segure¦Maintenir¦Halten¦Держать¦长按¦長押し
+Choose¦Elegir¦Escolher¦Choisir¦Wählen¦Выбор¦选择¦選ぶ
+Open¦Abrir¦Abrir¦Ouvrir¦Öffnen¦Открыть¦打开¦開く
+Close¦Cerrar¦Fechar¦Fermer¦Schließen¦Закрыть¦关闭¦閉じる
+Change¦Cambiar¦Trocar¦Changer¦Ändern¦Сменить¦更换¦変更
+Done¦Listo¦Pronto¦Terminé¦Fertig¦Готово¦完成¦完了
+Settings¦Ajustes¦Ajustes¦Réglages¦Optionen¦Настройки¦设置¦設定
 """
 
 # Used by the launcher (launcher/src/lang_table.rs)
@@ -414,6 +423,165 @@ Loading...¦Cargando...¦Carregando...¦Chargement...¦Lädt...¦Загрузк�
 Nothing here yet¦Aún no hay nada¦Nada aqui ainda¦Rien pour l'instant¦Noch nichts da¦Пока пусто¦暂无内容¦まだ何もありません
 Couldn't load the news. Check your internet.¦No se pudieron cargar las noticias. Revisa tu conexión.¦Não deu para carregar as notícias. Veja sua internet.¦Impossible de charger les actus. Vérifiez votre connexion.¦News konnten nicht geladen werden. Prüfe dein Internet.¦Не удалось загрузить новости. Проверьте интернет.¦无法加载新闻，请检查网络。¦ニュースを読み込めません。接続を確認してください。
 Read on minecraft.net¦Leer en minecraft.net¦Ler no minecraft.net¦Lire sur minecraft.net¦Auf minecraft.net lesen¦Читать на minecraft.net¦在 minecraft.net 阅读¦minecraft.net で読む
+Theme, colours, corners and lines¦Tema, colores, esquinas y líneas¦Tema, cores, cantos e linhas¦Thème, couleurs, coins et traits¦Thema, Farben, Ecken und Linien¦Тема, цвета, углы и линии¦主题、颜色、圆角和线条¦テーマ、色、角、線
+Window¦Ventana¦Janela¦Fenêtre¦Fenster¦Окно¦窗口¦ウィンドウ
+Size, full screen, always on top¦Tamaño, pantalla completa, siempre visible¦Tamanho, tela cheia, sempre visível¦Taille, plein écran, toujours devant¦Größe, Vollbild, immer vorn¦Размер, полный экран, поверх всех¦大小、全屏、置顶¦サイズ、全画面、常に手前
+Language¦Idioma¦Idioma¦Langue¦Sprache¦Язык¦语言¦言語
+For the launcher and the in-game menu¦Para el launcher y el menú del juego¦Para o launcher e o menu do jogo¦Pour le lanceur et le menu en jeu¦Für Launcher und Spielmenü¦Для лаунчера и меню в игре¦用于启动器和游戏内菜单¦ランチャーとゲーム内メニュー用
+What she does, and where¦Qué hace y dónde¦O que ela faz, e onde¦Ce qu'elle fait, et où¦Was sie macht, und wo¦Что она делает и где¦她做什么、在哪里¦何をするか、どこにいるか
+Starting the game¦Al iniciar el juego¦Ao iniciar o jogo¦Démarrage du jeu¦Spiel starten¦Запуск игры¦启动游戏¦ゲームの起動
+Loading, waiting, and what comes after¦Cargar, esperar y lo que sigue¦Carregar, esperar e o que vem depois¦Chargement, attente et la suite¦Laden, warten und was danach kommt¦Загрузка, ожидание и что потом¦加载、等待以及之后¦読み込み、待ち時間、その後
+News and updates¦Noticias y versiones¦Notícias e versões¦Actus et versions¦News und Updates¦Новости и версии¦新闻与更新¦ニュースと更新
+Headlines and new versions¦Titulares y versiones nuevas¦Manchetes e versões novas¦Titres et nouvelles versions¦Schlagzeilen und neue Versionen¦Заголовки и новые версии¦头条和新版本¦見出しと新しい版
+Own modules¦Módulos propios¦Módulos próprios¦Modules perso¦Eigene Module¦Свои модули¦自制模块¦自作モジュール
+The ones you write yourself¦Los que escribes tú¦Os que você escreve¦Ceux que vous écrivez¦Die du selbst schreibst¦Те, что вы пишете сами¦你自己编写的¦自分で書いたもの
+Files and backup¦Archivos y copia¦Arquivos e cópia¦Fichiers et copie¦Dateien und Sicherung¦Файлы и копия¦文件与备份¦ファイルとバックアップ
+Folders, saving and starting over¦Carpetas, guardar y empezar de cero¦Pastas, salvar e recomeçar¦Dossiers, sauvegarde et remise à zéro¦Ordner, sichern und neu anfangen¦Папки, сохранение и сброс¦文件夹、保存和重置¦フォルダー、保存、初期化
+On¦Sí¦Sim¦Oui¦An¦Вкл¦开¦オン
+Off¦No¦Não¦Non¦Aus¦Выкл¦关¦オフ
+Full screen¦Pantalla completa¦Tela cheia¦Plein écran¦Vollbild¦Полный экран¦全屏¦全画面
+Welcome screen¦Pantalla de bienvenida¦Tela de boas-vindas¦Écran d'accueil¦Begrüßung¦Экран приветствия¦欢迎界面¦ようこそ画面
+The first page a new launcher shows¦La primera página de un launcher nuevo¦A primeira página de um launcher novo¦La première page d'un nouveau lanceur¦Die erste Seite eines neuen Launchers¦Первая страница нового лаунчера¦新启动器显示的第一页¦最初に表示されるページ
+Beside the tabs¦Junto a las pestañas¦Ao lado das abas¦À côté des onglets¦Neben den Reitern¦Рядом с вкладками¦标签旁边¦タブの横
+She sits under the tabs and does what the page is about¦Se sienta bajo las pestañas y hace lo que trata la página¦Ela fica sob as abas e faz o que a página trata¦Elle est sous les onglets et suit le thème de la page¦Sie sitzt unter den Reitern und tut, worum es geht¦Сидит под вкладками и занята темой страницы¦她坐在标签下方，做与页面相关的事¦タブの下でページに合ったことをします
+Falls asleep¦Se duerme¦Adormece¦S'endort¦Schläft ein¦Засыпает¦会睡着¦居眠りする
+After a while without a mouse or a key¦Tras un rato sin ratón ni teclas¦Depois de um tempo sem mouse nem teclas¦Après un moment sans souris ni touche¦Nach einer Weile ohne Maus und Taste¦Если долго не трогать мышь и клавиши¦一段时间没有操作后¦しばらく操作がないとき
+Put away after loading¦Minimizar tras cargar¦Minimizar após carregar¦Réduire après le chargement¦Nach dem Laden minimieren¦Свернуть после загрузки¦加载后最小化¦読み込み後に最小化
+Makes this window small once Yorune is in the game¦Minimiza esta ventana cuando Yorune está en el juego¦Minimiza esta janela quando o Yorune está no jogo¦Réduit cette fenêtre une fois Yorune en jeu¦Minimiert dieses Fenster, sobald Yorune im Spiel ist¦Сворачивает окно, когда Yorune в игре¦Yorune 进入游戏后最小化此窗口¦Yorune が入ったらこの窓を最小化
+First page¦Primera página¦Primeira página¦Première page¦Erste Seite¦Первая страница¦首页¦最初のページ
+What you see when the launcher opens¦Lo que ves al abrir el launcher¦O que você vê ao abrir o launcher¦Ce que vous voyez à l'ouverture¦Was du beim Öffnen siehst¦Что видно при открытии¦打开启动器时显示的页面¦起動したときに見えるもの
+Last one¦La última¦A última¦La dernière¦Die letzte¦Последняя¦上次的¦前回のもの
+Headlines change¦Cambio de titulares¦Troca de manchetes¦Les titres changent¦Schlagzeilen wechseln¦Смена заголовков¦头条切换¦見出しの切り替え
+How long each one stays¦Cuánto dura cada uno¦Quanto dura cada uma¦Durée de chacun¦Wie lange jede bleibt¦Сколько держится каждый¦每条显示多久¦表示する長さ
+Never¦Nunca¦Nunca¦Jamais¦Nie¦Никогда¦从不¦しない
+Fast¦Rápido¦Rápido¦Vite¦Schnell¦Быстро¦快¦速い
+Slow¦Lento¦Lento¦Lent¦Langsam¦Медленно¦慢¦遅い
+Headlines are about¦Titulares sobre¦Manchetes sobre¦Titres sur¦Schlagzeilen über¦О чём заголовки¦头条内容¦見出しの内容
+The page always has everything¦La página siempre tiene todo¦A página sempre tem tudo¦La page contient toujours tout¦Die Seite hat immer alles¦На странице всегда есть всё¦页面始终包含全部¦ページには常に全部あります
+UPDATES¦ACTUALIZACIONES¦ATUALIZAÇÕES¦MISES À JOUR¦UPDATES¦ОБНОВЛЕНИЯ¦更新¦更新
+New versions of the launcher¦Versiones nuevas del launcher¦Versões novas do launcher¦Nouvelles versions du lanceur¦Neue Versionen des Launchers¦Новые версии лаунчера¦启动器的新版本¦ランチャーの新しい版
+How often¦Cada cuánto¦Com que frequência¦À quelle fréquence¦Wie oft¦Как часто¦频率¦頻度
+Asking GitHub for the newest version¦Preguntar a GitHub por la última versión¦Perguntar ao GitHub pela última versão¦Demander la dernière version à GitHub¦GitHub nach der neuesten Version fragen¦Спрашивать GitHub о новой версии¦向 GitHub 查询最新版本¦GitHub に最新版を確認
+10 min¦10 min¦10 min¦10 min¦10 Min.¦10 мин¦10 分钟¦10分
+30 min¦30 min¦30 min¦30 min¦30 Min.¦30 мин¦30 分钟¦30分
+2 h¦2 h¦2 h¦2 h¦2 Std.¦2 ч¦2 小时¦2時間
+Use my own modules¦Usar mis módulos¦Usar meus módulos¦Utiliser mes modules¦Eigene Module benutzen¦Использовать свои модули¦使用自制模块¦自作モジュールを使う
+Puts the ones from the Create page into the client¦Pone los de la página Crear en el cliente¦Coloca os da página Criar no cliente¦Met ceux de la page Créer dans le client¦Bringt die von der Seite Erstellen in den Client¦Добавляет модули со страницы «Создать» в клиент¦把"创建"页面的模块放进客户端¦「作成」のものをクライアントに入れます
+Letters in the editor¦Letra del editor¦Letra do editor¦Lettres de l'éditeur¦Schrift im Editor¦Шрифт редактора¦编辑器字体¦エディターの文字
+How big your code is written¦El tamaño de tu código¦O tamanho do seu código¦La taille de votre code¦Wie groß dein Code ist¦Размер вашего кода¦代码的字号¦コードの大きさ
+Small¦Pequeño¦Pequeno¦Petit¦Klein¦Мелкий¦小¦小
+Big¦Grande¦Grande¦Grand¦Groß¦Крупный¦大¦大
+Help beside the editor¦Ayuda junto al editor¦Ajuda ao lado do editor¦Aide à côté de l'éditeur¦Hilfe neben dem Editor¦Помощь рядом с редактором¦编辑器旁的帮助¦エディター横のヘルプ
+Everything a module can do, one click away¦Todo lo que puede hacer un módulo, a un clic¦Tudo o que um módulo faz, a um clique¦Tout ce qu'un module sait faire, en un clic¦Alles, was ein Modul kann, mit einem Klick¦Всё, что умеет модуль, в один клик¦模块的所有功能，一键可用¦モジュールの機能をワンクリックで
+Write one¦Escribir uno¦Escrever um¦En écrire un¦Eins schreiben¦Написать свой¦写一个¦書いてみる
+Opens the Create page¦Abre la página Crear¦Abre a página Criar¦Ouvre la page Créer¦Öffnet die Seite Erstellen¦Открывает страницу «Создать»¦打开"创建"页面¦「作成」ページを開きます
+Create¦Crear¦Criar¦Créer¦Erstellen¦Создать¦创建¦作成
+Tabs¦Pestañas¦Abas¦Onglets¦Reiter¦Вкладки¦标签¦タブ
+Where you switch between the pages¦Donde cambias de página¦Onde você troca de página¦Là où l'on change de page¦Wo du die Seiten wechselst¦Где переключаются страницы¦切换页面的位置¦ページを切り替える場所
+F11, or twice quickly on the top edge¦F11, o doble clic en el borde superior¦F11, ou duplo clique na borda de cima¦F11, ou double clic sur le bord du haut¦F11 oder Doppelklick auf den oberen Rand¦F11 или двойной щелчок по верхнему краю¦F11，或双击顶部边缘¦F11、または上端をダブルクリック
+Window size¦Tamaño de ventana¦Tamanho da janela¦Taille de la fenêtre¦Fenstergröße¦Размер окна¦窗口大小¦ウィンドウサイズ
+Ctrl and + or -, or pull at any edge¦Ctrl y + o -, o tira de un borde¦Ctrl e + ou -, ou puxe uma borda¦Ctrl et + ou -, ou tirez un bord¦Strg und + oder -, oder am Rand ziehen¦Ctrl и + или -, или тяните за край¦Ctrl 加 + 或 -，或拖动边缘¦Ctrl と + か -、または端を引く
+Size of everything¦Tamaño de todo¦Tamanho de tudo¦Taille de tout¦Größe von allem¦Размер всего¦整体大小¦全体の大きさ
+Words, buttons and pictures, as far as they fit¦Textos, botones e imágenes, hasta donde caben¦Textos, botões e imagens, até onde cabem¦Textes, boutons et images, tant que ça tient¦Wörter, Knöpfe und Bilder, soweit sie passen¦Текст, кнопки и картинки, пока помещаются¦文字、按钮和图片，以放得下为限¦文字、ボタン、絵（入る範囲で）
+Bigger¦Mayor¦Maior¦Plus grand¦Größer¦Крупнее¦更大¦より大
+Biggest¦Máximo¦Máximo¦Maximum¦Am größten¦Самый крупный¦最大¦最大
+Open in full screen¦Abrir en pantalla completa¦Abrir em tela cheia¦Ouvrir en plein écran¦Im Vollbild öffnen¦Открывать на весь экран¦以全屏打开¦全画面で開く
+Every time the launcher starts¦Cada vez que se abre el launcher¦Sempre que o launcher abre¦À chaque démarrage du lanceur¦Bei jedem Start des Launchers¦При каждом запуске лаунчера¦每次启动时¦起動するたび
+Remember the size¦Recordar el tamaño¦Lembrar o tamanho¦Retenir la taille¦Größe merken¦Запоминать размер¦记住大小¦サイズを覚える
+Opens as big as it was closed¦Se abre como se cerró¦Abre como foi fechado¦S'ouvre comme il a été fermé¦Öffnet so groß, wie er geschlossen wurde¦Открывается таким, каким закрыли¦以关闭时的大小打开¦閉じたときの大きさで開きます
+Always on top¦Siempre visible¦Sempre visível¦Toujours devant¦Immer im Vordergrund¦Поверх всех окон¦始终置顶¦常に手前
+Stays in front of other windows¦Queda delante de otras ventanas¦Fica na frente das outras janelas¦Reste devant les autres fenêtres¦Bleibt vor anderen Fenstern¦Остаётся перед другими окнами¦保持在其他窗口前面¦他のウィンドウの前に出ます
+Open¦Abrir¦Abrir¦Ouvrir¦Öffnen¦Открыть¦打开¦開く
+FOLDERS¦CARPETAS¦PASTAS¦DOSSIERS¦ORDNER¦ПАПКИ¦文件夹¦フォルダー
+Data folder¦Carpeta de datos¦Pasta de dados¦Dossier des données¦Datenordner¦Папка данных¦数据文件夹¦データフォルダー
+Everything Yorune keeps on this computer¦Todo lo que Yorune guarda en este equipo¦Tudo o que o Yorune guarda neste computador¦Tout ce que Yorune garde sur cet ordinateur¦Alles, was Yorune auf diesem Computer speichert¦Всё, что Yorune хранит на этом компьютере¦Yorune 保存在此电脑上的全部内容¦Yorune がこのPCに保存するもの
+Module settings¦Ajustes de módulos¦Ajustes dos módulos¦Réglages des modules¦Moduleinstellungen¦Настройки модулей¦模块设置¦モジュールの設定
+What is on in the game, and how¦Qué está activo en el juego y cómo¦O que está ligado no jogo, e como¦Ce qui est activé en jeu, et comment¦Was im Spiel an ist, und wie¦Что включено в игре и как¦游戏中开启的内容及其设置¦ゲームで何がどうオンか
+My modules¦Mis módulos¦Meus módulos¦Mes modules¦Meine Module¦Мои модули¦我的模块¦自分のモジュール
+The ones you wrote, as text files¦Los que escribiste, como archivos de texto¦Os que você escreveu, como arquivos de texto¦Ceux que vous avez écrits, en fichiers texte¦Die du geschrieben hast, als Textdateien¦Написанные вами, в виде текстовых файлов¦你编写的模块，文本文件¦自分で書いたもの（テキスト）
+What happened, for finding problems¦Lo que pasó, para encontrar problemas¦O que aconteceu, para achar problemas¦Ce qui s'est passé, pour trouver les problèmes¦Was geschah, um Fehler zu finden¦Что произошло, для поиска проблем¦发生过的事，便于排查问题¦起きたこと（問題を探すため）
+BACKUP¦COPIA¦CÓPIA¦SAUVEGARDE¦SICHERUNG¦КОПИЯ¦备份¦バックアップ
+Save the launcher's settings¦Guardar los ajustes del launcher¦Salvar os ajustes do launcher¦Sauver les réglages du lanceur¦Einstellungen des Launchers sichern¦Сохранить настройки лаунчера¦保存启动器设置¦ランチャーの設定を保存
+Into a file you can keep or take along¦En un archivo que puedes guardar o llevar¦Em um arquivo para guardar ou levar¦Dans un fichier à garder ou emporter¦In eine Datei zum Behalten oder Mitnehmen¦В файл, который можно взять с собой¦存入可保留或带走的文件¦持ち運べるファイルに
+Save¦Guardar¦Salvar¦Sauver¦Sichern¦Сохранить¦保存¦保存
+Saved¦Guardado¦Salvo¦Sauvé¦Gesichert¦Сохранено¦已保存¦保存しました
+Load them again¦Cargarlos de nuevo¦Carregá-los de novo¦Les recharger¦Wieder laden¦Загрузить их снова¦重新载入¦読み込み直す
+From a file that was saved here¦Desde un archivo guardado aquí¦De um arquivo salvo aqui¦Depuis un fichier sauvé ici¦Aus einer hier gesicherten Datei¦Из файла, сохранённого здесь¦从此处保存的文件¦ここで保存したファイルから
+Load¦Cargar¦Carregar¦Charger¦Laden¦Загрузить¦载入¦読み込む
+These are not the launcher's settings¦Estos no son los ajustes del launcher¦Estes não são os ajustes do launcher¦Ce ne sont pas les réglages du lanceur¦Das sind nicht die Einstellungen des Launchers¦Это не настройки лаунчера¦这不是启动器的设置¦ランチャーの設定ではありません
+Start over¦Empezar de cero¦Recomeçar¦Remettre à zéro¦Neu anfangen¦Начать заново¦重新开始¦最初から
+Everything in Settings as it was when it was new¦Todo en Ajustes como al principio¦Tudo em Ajustes como no início¦Tous les réglages comme au début¦Alle Einstellungen wie am Anfang¦Все настройки как в начале¦所有设置恢复初始状态¦設定をすべて最初の状態に
+Everything is as new¦Todo está como nuevo¦Tudo está como novo¦Tout est comme neuf¦Alles ist wie neu¦Всё как новое¦已全部恢复¦最初の状態に戻りました
+Offsets¦Offsets¦Offsets¦Offsets¦Offsets¦Смещения¦偏移量¦オフセット
+How it works¦Cómo funciona¦Como funciona¦Comment ça marche¦So geht's¦Как это работает¦使用说明¦使い方
+New¦Nuevo¦Novo¦Nouveau¦Neu¦Новый¦新建¦新規
+1 thing to fix¦1 cosa por arreglar¦1 coisa para corrigir¦1 chose à corriger¦1 Fehler¦1 ошибка¦1 处需要修改¦直すところが1つ
+{} things to fix¦{} cosas por arreglar¦{} coisas para corrigir¦{} choses à corriger¦{} Fehler¦Ошибок: {}¦{} 处需要修改¦直すところが{}つ
+Fine, but own modules are switched off in Settings¦Bien, pero los módulos propios están apagados en Ajustes¦Certo, mas os módulos próprios estão desligados nos Ajustes¦Correct, mais les modules perso sont coupés dans Réglages¦Gut, aber eigene Module sind in den Optionen aus¦Готово, но свои модули выключены в настройках¦没问题，但设置中已关闭自制模块¦問題なし。ただし設定で自作モジュールがオフ
+Running in your game¦Funciona en tu juego¦Funcionando no seu jogo¦Actif dans votre jeu¦Läuft in deinem Spiel¦Работает в игре¦正在游戏中运行¦ゲームで動作中
+Stopped in line {}¦Se detuvo en la línea {}¦Parou na linha {}¦Arrêté à la ligne {}¦In Zeile {} gestoppt¦Остановлен в строке {}¦在第 {} 行停止¦{}行目で停止
+Fine. It shows up when you load the client again¦Bien. Aparece al cargar el cliente otra vez¦Certo. Aparece ao carregar o cliente de novo¦Correct. Visible au prochain chargement du client¦Gut. Erscheint, wenn du den Client neu lädst¦Готово. Появится после новой загрузки клиента¦没问题。重新加载客户端后出现¦問題なし。読み込み直すと現れます
+Fine. It is in the menu the next time you play¦Bien. Estará en el menú la próxima vez¦Certo. Estará no menu na próxima vez¦Correct. Dans le menu à la prochaine partie¦Gut. Beim nächsten Spielen im Menü¦Готово. Будет в меню при следующей игре¦没问题。下次游戏时会出现在菜单中¦問題なし。次に遊ぶときメニューに出ます
+Really delete it?¦¿Borrarlo de verdad?¦Apagar mesmo?¦Vraiment supprimer ?¦Wirklich löschen?¦Точно удалить?¦确定删除？¦本当に削除？
+Delete¦Borrar¦Apagar¦Supprimer¦Löschen¦Удалить¦删除¦削除
+Copy it all¦Copiar todo¦Copiar tudo¦Tout copier¦Alles kopieren¦Копировать всё¦全部复制¦全部コピー
+Line {}:¦Línea {}:¦Linha {}:¦Ligne {} :¦Zeile {}:¦Строка {}:¦第 {} 行：¦{}行目:
+What print writes shows up here while you play.¦Lo que escribe print aparece aquí mientras juegas.¦O que print escreve aparece aqui enquanto você joga.¦Ce que print écrit s'affiche ici pendant le jeu.¦Was print schreibt, steht hier, während du spielst.¦Здесь появляется то, что пишет print во время игры.¦游戏时 print 的输出会显示在这里。¦遊んでいる間、print の内容がここに出ます。
+VALUES¦VALORES¦VALORES¦VALEURS¦WERTE¦ЗНАЧЕНИЯ¦数值¦値
+WHAT IT CAN DO¦LO QUE PUEDE HACER¦O QUE PODE FAZER¦CE QU'IL SAIT FAIRE¦WAS ES KANN¦ЧТО ОН УМЕЕТ¦可用功能¦できること
+OFFSETS¦OFFSETS¦OFFSETS¦OFFSETS¦OFFSETS¦СМЕЩЕНИЯ¦偏移量¦オフセット
+Begin with one of these. Each one works as it is.¦Empieza con uno de estos. Todos funcionan tal cual.¦Comece com um destes. Todos funcionam como estão.¦Commencez par l'un d'eux. Chacun marche tel quel.¦Fang mit einem davon an. Jedes läuft so, wie es ist.¦Начните с одного из них. Каждый уже работает.¦从其中一个开始，每个都可直接使用。¦どれかから始めましょう。そのまま動きます。
+Empty¦Vacío¦Vazio¦Vide¦Leer¦Пустой¦空白¦空
+Take a file someone gave you¦Usar un archivo que te dieron¦Usar um arquivo que te deram¦Prendre un fichier reçu¦Eine Datei von jemandem nehmen¦Взять чужой файл¦使用别人给你的文件¦もらったファイルを使う
+Open the folder¦Abrir la carpeta¦Abrir a pasta¦Ouvrir le dossier¦Ordner öffnen¦Открыть папку¦打开文件夹¦フォルダーを開く
+{} modules are the most. Delete one first.¦{} módulos es el máximo. Borra uno antes.¦{} módulos é o máximo. Apague um antes.¦{} modules au plus. Supprimez-en un d'abord.¦{} Module sind das Höchste. Lösche erst eins.¦Не больше {} модулей. Сначала удалите один.¦最多 {} 个模块，请先删除一个。¦最大{}個です。先に1つ削除してください。
+A module can read and change the game's memory, but not your files or the internet. Read what someone else wrote before you use it.¦Un módulo puede leer y cambiar la memoria del juego, pero no tus archivos ni internet. Lee lo que escribió otra persona antes de usarlo.¦Um módulo pode ler e mudar a memória do jogo, mas não seus arquivos nem a internet. Leia o que outra pessoa escreveu antes de usar.¦Un module peut lire et modifier la mémoire du jeu, mais ni vos fichiers ni internet. Lisez ce qu'un autre a écrit avant de l'utiliser.¦Ein Modul kann den Speicher des Spiels lesen und ändern, aber nicht deine Dateien oder das Internet. Lies fremde Module, bevor du sie benutzt.¦Модуль может читать и менять память игры, но не ваши файлы и не интернет. Прочтите чужой модуль, прежде чем использовать.¦模块可以读取和修改游戏内存，但不能访问你的文件或网络。使用别人的模块前请先阅读。¦モジュールはゲームのメモリを読み書きできますが、ファイルやネットには触れません。他人のものは使う前に読んでください。
+The chosen client has no list of offsets¦El cliente elegido no tiene lista de offsets¦O cliente escolhido não tem lista de offsets¦Le client choisi n'a pas de liste d'offsets¦Der gewählte Client hat keine Offset-Liste¦У выбранного клиента нет списка смещений¦所选客户端没有偏移量列表¦選んだクライアントに一覧がありません
+Name, number, meaning or module...¦Nombre, número, significado o módulo...¦Nome, número, significado ou módulo...¦Nom, nombre, sens ou module...¦Name, Zahl, Bedeutung oder Modul...¦Имя, число, смысл или модуль...¦名称、数字、含义或模块…¦名前、数字、意味、モジュール...
+{} values¦{} valores¦{} valores¦{} valeurs¦{} Werte¦Значений: {}¦{} 个数值¦{}個の値
+Minecraft {}¦Minecraft {}¦Minecraft {}¦Minecraft {}¦Minecraft {}¦Minecraft {}¦Minecraft {}¦Minecraft {}
+Nothing like that¦Nada parecido¦Nada parecido¦Rien de tel¦Nichts dergleichen¦Ничего похожего¦没有匹配项¦見つかりません
+Not certain¦No es seguro¦Não é certo¦Pas certain¦Nicht sicher¦Не точно¦不确定¦不確か
+Everything needs it¦Todo lo necesita¦Tudo precisa dele¦Tout en dépend¦Alles braucht es¦Нужно всему¦全局必需¦全体に必要
+Copy the number¦Copiar el número¦Copiar o número¦Copier le nombre¦Zahl kopieren¦Копировать число¦复制数字¦数字をコピー
+Copy the name¦Copiar el nombre¦Copiar o nome¦Copier le nom¦Name kopieren¦Копировать имя¦复制名称¦名前をコピー
+Use in my module¦Usar en mi módulo¦Usar no meu módulo¦Utiliser dans mon module¦In mein Modul einfügen¦Вставить в мой модуль¦用于我的模块¦自分のモジュールで使う
+Copied {}¦Copiado {}¦Copiado {}¦Copié {}¦{} kopiert¦Скопировано: {}¦已复制 {}¦{} をコピーしました
+IN YOUR MODULE¦EN TU MÓDULO¦NO SEU MÓDULO¦DANS VOTRE MODULE¦IN DEINEM MODUL¦В ВАШЕМ МОДУЛЕ¦在你的模块中¦モジュールでは
+USED BY¦LO USA¦USADO POR¦UTILISÉ PAR¦BENUTZT VON¦ИСПОЛЬЗУЮТ¦使用者¦使っているもの
+The client itself, and with it every module¦El propio cliente, y con él todos los módulos¦O próprio cliente, e com ele todos os módulos¦Le client lui-même, donc chaque module¦Der Client selbst, und damit jedes Modul¦Сам клиент, а с ним и все модули¦客户端本身，因此所有模块都需要¦クライアント本体、つまり全モジュール
+The client itself¦El propio cliente¦O próprio cliente¦Le client lui-même¦Der Client selbst¦Сам клиент¦客户端本身¦クライアント本体
+A module in one minute¦Un módulo en un minuto¦Um módulo em um minuto¦Un module en une minute¦Ein Modul in einer Minute¦Модуль за минуту¦一分钟写模块¦1分でモジュール
+First its name and its settings, then what happens when. This one jumps higher:¦Primero su nombre y sus ajustes, luego qué pasa y cuándo. Este salta más alto:¦Primeiro o nome e os ajustes, depois o que acontece e quando. Este pula mais alto:¦D'abord son nom et ses réglages, puis ce qui arrive et quand. Celui-ci saute plus haut :¦Erst Name und Einstellungen, dann was wann passiert. Dieses springt höher:¦Сначала имя и настройки, потом что и когда происходит. Этот прыгает выше:¦先写名称和设置，再写何时做什么。这个会跳得更高：¦まず名前と設定、次にいつ何をするか。これは高く跳びます:
+It is saved and checked while you write. When it is fine, it shows up in the game's menu like every other module: switch it on, give it a key, change its settings.¦Se guarda y se revisa mientras escribes. Si está bien, aparece en el menú del juego como los demás: actívalo, dale una tecla, cambia sus ajustes.¦É salvo e verificado enquanto você escreve. Quando está certo, aparece no menu do jogo como os outros: ligue, escolha uma tecla, mude os ajustes.¦Il est sauvé et vérifié pendant que vous écrivez. S'il est correct, il apparaît dans le menu du jeu comme les autres : activez-le, donnez-lui une touche, réglez-le.¦Es wird beim Schreiben gespeichert und geprüft. Ist es gut, steht es im Spielmenü wie jedes andere: einschalten, Taste geben, einstellen.¦Сохраняется и проверяется, пока вы пишете. Если всё верно, появляется в меню игры, как и другие: включите, назначьте клавишу, настройте.¦编写时会自动保存并检查。没有问题就会像其他模块一样出现在游戏菜单中：可开关、设按键、改设置。¦書いている間に保存と確認をします。問題なければ他と同じくゲームのメニューに出ます。オンにし、キーを決め、設定できます。
+When things happen¦Cuándo pasan las cosas¦Quando as coisas acontecem¦Quand les choses arrivent¦Wann etwas passiert¦Когда что происходит¦何时执行¦いつ動くか
+20 times a second. Most things belong here.¦20 veces por segundo. Casi todo va aquí.¦20 vezes por segundo. Quase tudo fica aqui.¦20 fois par seconde. Presque tout va ici.¦20-mal pro Sekunde. Das meiste gehört hierher.¦20 раз в секунду. Почти всё здесь.¦每秒 20 次，大多数内容写在这里。¦1秒に20回。ほとんどはここです。
+For every picture on the screen: text and box.¦En cada imagen de la pantalla: text y box.¦A cada imagem da tela: text e box.¦À chaque image à l'écran : text et box.¦Bei jedem Bild auf dem Schirm: text und box.¦Для каждого кадра: text и box.¦每一帧画面：text 和 box。¦画面が描かれるたび: text と box。
+Before the game reads your movement keys, so you can change them.¦Antes de que el juego lea tus teclas de movimiento, para cambiarlas.¦Antes de o jogo ler suas teclas de movimento, para mudá-las.¦Avant que le jeu lise vos touches de mouvement, pour les changer.¦Bevor das Spiel deine Bewegungstasten liest, damit du sie ändern kannst.¦До того как игра прочтёт клавиши движения, чтобы их изменить.¦在游戏读取移动按键之前，可以修改它们。¦移動キーが読まれる前。変更できます。
+When you hit someone. target is who.¦Cuando golpeas a alguien. target es quién.¦Quando você acerta alguém. target é quem.¦Quand vous frappez quelqu'un. target dit qui.¦Wenn du jemanden schlägst. target ist wer.¦Когда вы бьёте кого-то. target говорит кого.¦当你击中某个对象时，target 就是它。¦誰かを殴ったとき。target がその相手。
+Once, when it is switched on.¦Una vez, al activarlo.¦Uma vez, ao ligar.¦Une fois, à l'activation.¦Einmal beim Einschalten.¦Один раз при включении.¦开启时执行一次。¦オンにしたとき1回。
+Once, when it is switched off.¦Una vez, al apagarlo.¦Uma vez, ao desligar.¦Une fois, à l'arrêt.¦Einmal beim Ausschalten.¦Один раз при выключении.¦关闭时执行一次。¦オフにしたとき1回。
+Choices and loops¦Decisiones y repeticiones¦Escolhas e repetições¦Choix et boucles¦Entscheidungen und Schleifen¦Условия и повторы¦判断与循环¦分岐とくり返し
+A value you name yourself, like y, keeps its number until the module is switched off.¦Un valor con nombre propio, como y, guarda su número hasta apagar el módulo.¦Um valor com nome seu, como y, guarda o número até desligar o módulo.¦Une valeur que vous nommez, comme y, garde son nombre jusqu'à l'arrêt du module.¦Ein Wert mit eigenem Namen, wie y, behält seine Zahl, bis das Modul ausgeht.¦Своё значение, например y, хранит число, пока модуль не выключат.¦你自己命名的值（如 y）会保留到模块关闭。¦自分で名付けた値（y など）はオフにするまで残ります。
+Memory and offsets¦Memoria y offsets¦Memória e offsets¦Mémoire et offsets¦Speicher und Offsets¦Память и смещения¦内存与偏移量¦メモリとオフセット
+An offset says how far into something a value is. Always write offset("name") instead of the number: then your module still works when the client is made for a new version of Minecraft.¦Un offset dice a qué distancia está un valor dentro de algo. Escribe siempre offset("name") en vez del número: así tu módulo seguirá funcionando con una versión nueva de Minecraft.¦Um offset diz a que distância um valor está dentro de algo. Escreva sempre offset("name") em vez do número: assim seu módulo continua funcionando numa versão nova do Minecraft.¦Un offset dit où se trouve une valeur dans quelque chose. Écrivez toujours offset("name") et non le nombre : votre module marchera encore avec une nouvelle version de Minecraft.¦Ein Offset sagt, wie weit drin ein Wert liegt. Schreib immer offset("name") statt der Zahl: Dann läuft dein Modul auch mit einer neuen Minecraft-Version.¦Смещение говорит, где внутри чего-то лежит значение. Пишите offset("name") вместо числа: тогда модуль будет работать и с новой версией Minecraft.¦偏移量表示数值在对象中的位置。请始终写 offset("name") 而不是数字，这样客户端更新到新版 Minecraft 后模块仍可使用。¦オフセットは値がどこにあるかを示します。数字ではなく必ず offset("name") と書けば、新しい Minecraft でも動きます。
+A wrong address stops your module and says in which line. It does not crash the game. Writing wrong numbers to right addresses can, so try new things in a test world.¦Una dirección errónea detiene tu módulo y dice en qué línea. No cierra el juego. Escribir números erróneos en direcciones correctas sí puede, así que prueba en un mundo de pruebas.¦Um endereço errado para o módulo e diz em qual linha. Não fecha o jogo. Escrever números errados em endereços certos pode, então teste num mundo de testes.¦Une mauvaise adresse arrête le module et dit à quelle ligne, sans planter le jeu. De mauvais nombres à de bonnes adresses peuvent le faire : essayez dans un monde de test.¦Eine falsche Adresse stoppt dein Modul und nennt die Zeile, ohne Absturz. Falsche Zahlen an richtigen Adressen können abstürzen lassen, also probier Neues in einer Testwelt.¦Неверный адрес остановит модуль и укажет строку, игра не упадёт. Неверные числа по верным адресам могут её уронить, поэтому пробуйте в тестовом мире.¦错误的地址会停止模块并指出行号，不会让游戏崩溃。向正确地址写入错误数字则可能崩溃，请先在测试世界尝试。¦間違ったアドレスは行番号を示して止まるだけで、落ちません。正しい場所に変な数字を書くと落ちることがあるので、テスト用の世界で試してください。
+Everything it can do¦Todo lo que puede hacer¦Tudo o que pode fazer¦Tout ce qu'il sait faire¦Alles, was es kann¦Всё, что он умеет¦全部功能¦できることのすべて
+Every value¦Todos los valores¦Todos os valores¦Toutes les valeurs¦Alle Werte¦Все значения¦全部数值¦すべての値
+Just the beginning¦Solo el comienzo¦Só o começo¦Juste le début¦Nur der Anfang¦Только начало¦只有开头¦始まりだけ
+High jump¦Salto alto¦Salto alto¦Saut en hauteur¦Hochsprung¦Высокий прыжок¦高跳¦ハイジャンプ
+Settings, a key and your speed¦Ajustes, una tecla y tu velocidad¦Ajustes, uma tecla e sua velocidade¦Réglages, une touche et votre vitesse¦Einstellungen, eine Taste und dein Tempo¦Настройки, клавиша и скорость¦设置、按键和速度¦設定、キー、速さ
+Status bar¦Barra de estado¦Barra de status¦Barre d'état¦Statusleiste¦Панель состояния¦状态栏¦ステータスバー
+Draw on the screen¦Dibuja en la pantalla¦Desenhe na tela¦Dessiner à l'écran¦Auf den Bildschirm zeichnen¦Рисование на экране¦在屏幕上绘制¦画面に描く
+Fight helper¦Ayuda de combate¦Ajuda de combate¦Aide au combat¦Kampfhilfe¦Помощник в бою¦战斗助手¦戦闘の助け
+Find someone and hit back¦Encuentra a alguien y golpea¦Encontre alguém e revide¦Trouver quelqu'un et frapper¦Jemanden finden und zuschlagen¦Найти цель и ударить¦寻找目标并攻击¦相手を見つけて攻撃
+Block alarm¦Alarma de bloques¦Alarme de blocos¦Alarme de blocs¦Blockalarm¦Тревога по блокам¦方块警报¦ブロック警報
+Look at the blocks around you¦Mira los bloques a tu alrededor¦Veja os blocos ao redor¦Regarder les blocs autour de vous¦Die Blöcke um dich ansehen¦Смотрит на блоки вокруг¦查看周围的方块¦まわりのブロックを見る
+Auto torch count¦Contador de antorchas¦Contador de tochas¦Compteur de torches¦Fackelzähler¦Счёт факелов¦火把计数¦たいまつの数
+Your inventory, every few seconds¦Tu inventario, cada pocos segundos¦Seu inventário, a cada poucos segundos¦Votre inventaire, toutes les quelques secondes¦Dein Inventar, alle paar Sekunden¦Инвентарь каждые несколько секунд¦每隔几秒检查物品栏¦数秒ごとに持ち物を確認
+Straight walk¦Caminar recto¦Andar reto¦Marche droite¦Geradeaus laufen¦Идти прямо¦直线行走¦まっすぐ歩く
+Change your movement keys¦Cambia tus teclas de movimiento¦Mude suas teclas de movimento¦Changer vos touches de mouvement¦Deine Bewegungstasten ändern¦Меняет клавиши движения¦修改移动按键¦移動キーを変える
+Read the game's memory yourself¦Lee tú mismo la memoria del juego¦Leia você mesmo a memória do jogo¦Lire soi-même la mémoire du jeu¦Den Speicher des Spiels selbst lesen¦Читать память игры самому¦自己读取游戏内存¦ゲームのメモリを自分で読む
 Get started¦Empezar¦Começar¦Commencer¦Los geht's¦Начать¦开始使用¦はじめる
 """
 

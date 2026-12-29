@@ -102,4 +102,13 @@ static const char g_tr_blob[] =
     "Enchanted!" "\0" "¡Encantado!" "\0" "Encantado!" "\0" "Enchanté !" "\0" "Verzaubert!" "\0" "Зачаровано!" "\0" "已附魔!" "\0" "付与しました!" "\0"
     "Hold an item first" "\0" "Sostén antes un objeto" "\0" "Segure antes um item" "\0" "Tiens d'abord un objet" "\0" "Halte zuerst ein Item" "\0" "Возьмите предмет в руку" "\0" "请先手持物品" "\0" "先にアイテムを持ってください" "\0"
     "LMB Pick  |  RMB Take  |  Ctrl+F Search" "\0" "Izq. Elegir  |  Der. Tomar  |  Ctrl+F Buscar" "\0" "Esq. Escolher  |  Dir. Pegar  |  Ctrl+F Buscar" "\0" "Clic G Choisir  |  Clic D Prendre  |  Ctrl+F Chercher" "\0" "LMT Wählen  |  RMT Nehmen  |  Strg+F Suchen" "\0" "ЛКМ Выбрать  |  ПКМ Взять  |  Ctrl+F Поиск" "\0" "左键 选择  |  右键 获取  |  Ctrl+F 搜索" "\0" "左 選択  |  右 入手  |  Ctrl+F 検索" "\0"
+    "On" "\0" "Encendido" "\0" "Ligado" "\0" "Activé" "\0" "An" "\0" "Вкл" "\0" "开启" "\0" "オン" "\0"
+    "On/off" "\0" "Activar" "\0" "Ligar" "\0" "Activer" "\0" "An/Aus" "\0" "Вкл/выкл" "\0" "开关" "\0" "オン/オフ" "\0"
+    "Hold" "\0" "Mantén" "\0" "Segure" "\0" "Maintenir" "\0" "Halten" "\0" "Держать" "\0" "长按" "\0" "長押し" "\0"
+    "Choose" "\0" "Elegir" "\0" "Escolher" "\0" "Choisir" "\0" "Wählen" "\0" "Выбор" "\0" "选择" "\0" "選ぶ" "\0"
+    "Open" "\0" "Abrir" "\0" "Abrir" "\0" "Ouvrir" "\0" "Öffnen" "\0" "Открыть" "\0" "打开" "\0" "開く" "\0"
+    "Close" "\0" "Cerrar" "\0" "Fechar" "\0" "Fermer" "\0" "Schließen" "\0" "Закрыть" "\0" "关闭" "\0" "閉じる" "\0"
+    "Change" "\0" "Cambiar" "\0" "Trocar" "\0" "Changer" "\0" "Ändern" "\0" "Сменить" "\0" "更换" "\0" "変更" "\0"
+    "Done" "\0" "Listo" "\0" "Pronto" "\0" "Terminé" "\0" "Fertig" "\0" "Готово" "\0" "完成" "\0" "完了" "\0"
+    "Settings" "\0" "Ajustes" "\0" "Ajustes" "\0" "Réglages" "\0" "Optionen" "\0" "Настройки" "\0" "设置" "\0" "設定" "\0"
     ;

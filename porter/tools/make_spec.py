@@ -86,7 +86,7 @@ DIRECT = {0xBC4A90: ("alloc", "the game's memory allocator"), 0xBC4AD0: ("free",
           0x33A4D90: ("break_speed", "Player block breaking speed"), 0x33CEA30: ("game_type", "Player game type"),
           0x2B8A550: ("create_packet", "MinecraftPackets::createPacket"), 0xE662270: ("item_icon", "the drawing of an item in a menu"),
           0x3279210: ("item_name", "the name of an item"), 0x32789F0: ("save_enchants", "saving an item's enchantments"),
-          0x325FAF0: ("max_stack", "the biggest stack of an item")}
+          0x325FAF0: ("max_stack", "the biggest stack of an item"), 0x357F860: ("drop_slot", "throwing a stack out of the inventory")}
 code_ranges = [(n, *dll.secs[n]) for n in (".text", ".hbext", ".cgui")]
 for rva, (id, name) in DIRECT.items():
     want(f"game.{id}", name, "Address", rva)
@@ -157,7 +157,7 @@ for va, cls, number in ((0x1801B9B1A, "GameMode", -0x78), (0x1801C2D1C, "GameMod
 C_FUNCTIONS = {}
 BLOBS = {"hitbox_bow_ext_26_71": ("build_hbext.sh", ".hbext", 0), "yorune_fix_26_71": ("build_fix.sh", ".hbext", 0xAD00),
          "yorune_extras_26_71": ("build_extras.sh", ".cgui", 0x34000), "clickgui_sidebar_26_71": ("build_menu.sh", ".cgui", 0),
-         "yorune_bots_26_71": ("build_bots.sh", ".cgui", 0x40000)}
+         "yorune_bots_26_71": ("build_bots.sh", ".cgui", 0x40000), "yorune_own_26_71": ("build_own.sh", ".cgui", 0x60000)}
 C_VALUES = {   # name in the C code -> (class, kind)
     "OFF_CI_GET_LP_VT": ("ClientInstance", "v"), "OFF_MG_SERVER_INST": ("MinecraftGame", "f"), "OFF_SI_MINECRAFT": ("ServerInstance", "f"),
     "OFF_MC_GAME_SESSION": ("Minecraft", "f"), "OFF_LEVEL_FETCH_VT": ("Level", "v"), "OFF_ACTOR_SV": ("Actor", "f"), "OFF_ACTOR_AABB": ("Actor", "f"),
@@ -177,7 +177,7 @@ def compile_blob(source, script, names=False):
         (t / "cgui.ld").write_bytes((CLIENT / "cgui.ld").read_bytes())
         for f in CLIENT.glob("*.h"): (t / f.name).write_bytes(f.read_bytes())
         (t / script).write_bytes((CLIENT / script).read_bytes().replace(b"-Wall", b"-w"))
-        name = {"build_hbext.sh": "hitbox_bow_ext_26_71", "build_fix.sh": "yorune_fix_26_71", "build_extras.sh": "yorune_extras_26_71", "build_menu.sh": "clickgui_sidebar_26_71", "build_bots.sh": "yorune_bots_26_71"}[script]
+        name = {"build_hbext.sh": "hitbox_bow_ext_26_71", "build_fix.sh": "yorune_fix_26_71", "build_extras.sh": "yorune_extras_26_71", "build_menu.sh": "clickgui_sidebar_26_71", "build_bots.sh": "yorune_bots_26_71", "build_own.sh": "yorune_own_26_71"}[script]
         (t / f"{name}.c").write_text(source, encoding="utf-8")
         s = (t / script).read_bytes().replace(b'rm -rf "$t"', b'nm "$t"/*.exe > names.txt; rm -rf "$t"'); (t / script).write_bytes(s)
         subprocess.run(["bash", script], cwd=t, check=True, capture_output=True)

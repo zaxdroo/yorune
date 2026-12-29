@@ -38,13 +38,18 @@ HOW IT FINDS FUNCTIONS
   * the unwind table Windows requires (exact starts and sizes)
   * addresses stored in tables, and direct calls, for the small functions that table leaves out
   * signatures.txt: byte patterns for functions worth finding again after an update
+  * fingerprints: yorune-names.exe (the client's updater) recognises some 290 functions, tables and offsets by what their
+    code does, not by its exact bytes. That still works when a game update changed the code. It reads the client
+    (Yorune_26_71.dll) next to this folder and writes known.txt, once for each version of the game. Without it
+    everything still runs, on the byte patterns alone.
   * names from import tables, compiler helpers, and texts like "Class::method" used by one function
 
 THE IMPORTANT THINGS
   important.txt (in this folder) holds the rules. Offsets are read out of the code on every run, so most
-  updates need no change. Lines that stop matching are listed under MISSING. The "slot" lines read a
-  field through a function's position in a table: those could point elsewhere after an update, and
-  `live` is the quick check that the player ones still hold.
+  updates need no change. When a line stops matching, the fingerprint fills in; what neither finds is listed
+  under MISSING. Where the two disagree the fingerprint's answer is used, and NOTES says so. The "slot" lines
+  read a field through a function's position in a table: those can point elsewhere after an update, so NOTES
+  lists the ones nothing else confirms. `live` is the quick check that the player ones still hold.
 
 ATTACKING AND OTHER PLAYERS
   Attack is function 15 of the game mode's table; 14 is interact (older source has attack at 14).
@@ -63,7 +68,8 @@ LEFT OUT OF A NORMAL RUN
   names to look for; add a line to look for another.
 
 AFTER A GAME UPDATE
-  Run it and open signatures_found.txt. Lines marked MISSING changed: find the function again
+  Just run it. The first line that starts "names by fingerprint" should say 0 or few not recognised. Then read NOTES and
+  MISSING at the end of important.txt, and signatures_found.txt. For a line that is still MISSING, find the function again
   (search for a text it uses), then  .\yorune-decompile.exe makesig <address>  prints the new line.
 
 HOW FAR TO TRUST THE C
@@ -74,6 +80,7 @@ HOW FAR TO TRUST THE C
 
 BUILDING
   build.bat (or: bash build.sh). Needs MinGW-w64 g++ on PATH. First build takes about a minute.
+  With Rust installed it also builds yorune-names.exe from the updater's source next to this folder.
 
 LICENCE
   engine\ is Ghidra's decompiler (Apache 2.0, see the LICENSE and NOTICE files there); zlib\ is zlib.

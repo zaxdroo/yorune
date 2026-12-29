@@ -16,6 +16,9 @@ pub struct Module {
     pub category: usize,
     pub tip: String,
     pub settings: Vec<Setting>,
+    /// one you wrote yourself
+    #[serde(skip)]
+    pub own: bool,
 }
 
 #[derive(Deserialize)]
@@ -104,6 +107,21 @@ impl Modules {
         };
         m.reload();
         m
+    }
+
+    /// The ones you wrote yourself, among the others.
+    pub fn set_own<'a>(&mut self, all: impl Iterator<Item = &'a crate::own::Program>) {
+        self.list.retain(|m| !m.own);
+        for p in all {
+            let mut settings = vec![Setting { name: "Visible".into(), tip: "Show it in the module list".into(), kind: Kind::Bool { default: true } }];
+            settings.extend(p.settings.iter().map(|s| Setting {
+                name: s.name.clone(),
+                tip: s.tip.clone(),
+                kind: if s.number { Kind::Float { default: f64::from(s.value), min: f64::from(s.low), max: f64::from(s.high) } } else { Kind::Bool { default: s.value != 0.0 } },
+            }));
+            self.list.push(Module { name: p.name.clone(), category: p.category, tip: p.about.clone(), settings, own: true });
+        }
+        self.list.sort_by_key(|m| m.name.to_lowercase());
     }
 
     fn conf(&self) -> PathBuf {

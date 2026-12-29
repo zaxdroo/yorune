@@ -155,10 +155,15 @@ impl LauncherApp {
             return;
         }
         let ctx = ui.ctx().clone();
-        const TURN: f32 = 7.0;
-        let many = self.news.stories.len().min(4);
-        let clock = if self.cfg.mascot_animated { self.news.began.elapsed().as_secs_f32() / TURN } else { 0.0 };
-        let story = self.news.stories[clock as usize % many].clone();
+        let turns = self.cfg.news_turn != 0;
+        let turn_every = [9.0e9, 4.0, 7.0, 15.0][usize::from(self.cfg.news_turn.min(3))];
+        let wanted: Vec<Story> = self.news.stories.iter().filter(|s| self.cfg.news_about == 0 || (self.cfg.news_about == 1) == (s.kind == Kind::Update)).take(4).cloned().collect();
+        let many = wanted.len();
+        if many == 0 {
+            return;
+        }
+        let clock = if turns { self.news.began.elapsed().as_secs_f32() / turn_every } else { 0.0 };
+        let story = wanted[clock as usize % many].clone();
         let words = room.width() >= 150.0;
         let r = Rect::from_min_max(Pos2::new(room.right() - if words { room.width().min(318.0) } else { 50.0 }, room.top()), room.max);
         let resp = ui.interact(r, ui.id().with("headline"), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -168,7 +173,7 @@ impl LauncherApp {
         ui.painter().rect_filled(r.translate(Vec2::new(0.0, 2.0)), cr, pal.ink);
         ui.painter().rect(face, cr, pal.paper_light.lerp_to_gamma(pal.paper_deep, hot), Stroke::new(pal.line, pal.ink), StrokeKind::Inside);
         // each headline slides in from below
-        let turn = clock.fract() * TURN;
+        let turn = clock.fract() * turn_every;
         let come = if self.cfg.mascot_animated && clock >= 1.0 { (turn / 0.3).min(1.0) } else { 1.0 };
         let slide = (1.0 - come).powi(3) * 12.0;
         let picture = Rect::from_min_size(face.min + Vec2::splat(4.0), Vec2::new(if words { 58.0 } else { face.width() - 8.0 }, face.height() - 8.0));
@@ -190,8 +195,8 @@ impl LauncherApp {
             // not looked at yet
             ui.painter().circle(Pos2::new(face.right() - 12.0, if words { face.center().y } else { face.top() + 6.0 }), 4.5, pal.accent, Stroke::new(1.5_f32, pal.ink));
         }
-        if self.cfg.mascot_animated {
-            let wait = if come < 1.0 { 0.016 } else { (TURN - turn).max(0.02) };
+        if turns {
+            let wait = if come < 1.0 { 0.016 } else { (turn_every - turn).max(0.02) };
             ctx.request_repaint_after(Duration::from_secs_f32(wait));
         }
         if resp.clicked() {

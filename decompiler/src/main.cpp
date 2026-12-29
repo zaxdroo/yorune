@@ -1,6 +1,7 @@
 // yorune-decompile: find the game's functions and write them out as C.
 #include "decompiler.hpp"
 #include "important.hpp"
+#include "known.hpp"
 #include "live.hpp"
 #include "things.hpp"
 #include <windows.h>
@@ -294,7 +295,20 @@ int main(int argc, char **argv) {
     Finder finder(img);
     finder.run();
     std::vector<Finder::Hit> hits = finder.signatures((home / "signatures.txt").string());
-    Important important = findImportant(img, finder, (home / "important.txt").string());
+    Known known = readKnown(img, game, home.string(), quiet);
+    size_t helped = 0;
+    for (auto &h : hits) {                                                // a pattern that broke, but whose function is known all the same
+        if (h.found) continue;
+        uint32_t rva = knownSignature(img, finder, known, h.name);
+        if (!rva) continue;
+        h.found = true;
+        h.rva = rva;
+        h.note = "by its fingerprint; the pattern no longer matches";
+        Func &f = finder.funcs[rva];
+        if (f.name.empty()) { f.name = h.name; f.how = "fingerprint"; }
+        helped++;
+    }
+    Important important = findImportant(img, finder, (home / "important.txt").string(), known);
     Things things = findThings(img, finder, important, (home / "components.txt").string());
     if (!quiet) {
         size_t named = 0, found = 0;
@@ -305,6 +319,9 @@ int main(int argc, char **argv) {
                     hits.size(), s);
         std::printf("  important: %zu classes, %zu fields, %zu functions, %zu missing\n", important.tables.size(),
                     important.fields.size(), important.functions.size(), important.missing.size());
+        std::printf("  names by fingerprint: %s", known.state.c_str());
+        if (!known.empty()) std::printf(" (%zu values, %zu not recognised, %zu broken patterns repaired)", known.items.size(), known.lost.size(), helped);
+        std::printf("\n");
         size_t handled = 0;
         for (auto &p : things.packets) handled += p.client || p.server;
         std::printf("  %zu packets (%zu with a known handler), %zu buttons, %zu components\n", things.packets.size(), handled,
