@@ -6,6 +6,8 @@ use eframe::egui::{
     Sense, Stroke, StrokeKind, TextureHandle, TextureOptions, Ui, Vec2,
 };
 use crate::lang::{self, t};
+use crate::poses::{Drawing, DRAWINGS};
+use std::collections::HashMap;
 use std::ops::RangeInclusive;
 use std::path::Path;
 
@@ -223,6 +225,8 @@ pub struct Art {
     pub preview: TextureHandle,
     /// Her at the computer, for the update screen; loaded when it is first shown.
     desk: Option<([u8; 3], DeskSet)>,
+    /// Her other poses, loaded when first shown.
+    poses: HashMap<&'static str, ([u8; 3], Pose)>,
     play_accent: [u8; 3],
     credits_accent: [u8; 3],
     preview_accent: [u8; 3],
@@ -245,6 +249,46 @@ const CREDITS_PNGS: [(&str, &[u8]); 5] = [
     ("mc_wave_blink", include_bytes!("../assets/girl_mc_wave_blink.png")),
     ("mc_happy", include_bytes!("../assets/girl_mc_happy.png")),
 ];
+
+/// One drawing of her, and the small picture that closes her eyes.
+pub struct Pose {
+    tex: TextureHandle,
+    pub size: Vec2,
+    shut: Option<(TextureHandle, Rect)>,
+}
+
+impl Pose {
+    fn load(ctx: &egui::Context, d: &Drawing, accent: [u8; 3]) -> Self {
+        let tex = |name: String, png: &[u8], at: [usize; 2]| {
+            let p = eframe::icon_data::from_png_bytes(png).expect("embedded art is a valid PNG");
+            let (w, h) = (p.width as usize, p.height as usize);
+            let mut rgba = p.rgba;
+            if accent != DEFAULT_MASCOT_ACCENT {
+                let [l, t, r, b] = d.blush;
+                let blush = (r > at[0] && b > at[1] && r > 0).then(|| (l.saturating_sub(at[0])..=r - at[0], t.saturating_sub(at[1])..=b - at[1]));
+                recolor_mascot_rgba(&mut rgba, w, h, accent, blush);
+            }
+            let img = egui::ColorImage::from_rgba_unmultiplied([w, h], &rgba);
+            let opts = TextureOptions { mipmap_mode: Some(egui::TextureFilter::Linear), ..TextureOptions::LINEAR };
+            ctx.load_texture(name, img, opts)
+        };
+        let base = tex(d.name.to_owned(), d.png, [0, 0]);
+        let shut = d.blink.as_ref().map(|(png, [x, y, w, h])| {
+            (tex(format!("{} blink", d.name), png, [*x as usize, *y as usize]), Rect::from_min_size(Pos2::new(*x, *y), Vec2::new(*w, *h)))
+        });
+        Self { size: base.size_vec2(), tex: base, shut }
+    }
+
+    /// Turned around her feet by `angle`.
+    pub fn paint(&self, p: &Painter, rect: Rect, angle: f32, shut: bool) {
+        image_tilted(p, &self.tex, rect, angle);
+        if let Some((tex, at)) = self.shut.as_ref().filter(|_| shut) {
+            let k = Vec2::new(rect.width() / self.size.x, rect.height() / self.size.y);
+            let part = Rect::from_min_size(rect.min + at.min.to_vec2() * k, at.size() * k);
+            image_turned(p, tex, part, angle, Pos2::new(rect.center().x, rect.bottom()));
+        }
+    }
+}
 
 /// Her at the computer. The small pictures are laid over the big one; the numbers say where, in its pixels.
 pub struct DeskSet {
@@ -350,7 +394,16 @@ impl Art {
             credits_accent: initial_accent,
             preview_accent: [255, 98, 68],
             desk: None,
+            poses: HashMap::new(),
         }
+    }
+
+    pub fn pose(&mut self, ctx: &egui::Context, accent: [u8; 3], name: &'static str) -> &Pose {
+        if self.poses.get(name).is_none_or(|p| p.0 != accent) {
+            let d = DRAWINGS.iter().find(|d| d.name == name).unwrap_or(&DRAWINGS[0]);
+            self.poses.insert(name, (accent, Pose::load(ctx, d, accent)));
+        }
+        &self.poses[name].1
     }
 
     pub fn desk(&mut self, ctx: &egui::Context, accent: [u8; 3]) -> &DeskSet {
@@ -455,7 +508,10 @@ pub fn image_tilted(p: &Painter, tex: &TextureHandle, rect: Rect, angle: f32) {
         image(p, tex, rect);
         return;
     }
-    let pivot = Pos2::new(rect.center().x, rect.bottom());
+    image_turned(p, tex, rect, angle, Pos2::new(rect.center().x, rect.bottom()));
+}
+
+pub fn image_turned(p: &Painter, tex: &TextureHandle, rect: Rect, angle: f32, pivot: Pos2) {
     let (s, c) = angle.sin_cos();
     let rot = |pt: Pos2| {
         let d = pt - pivot;
@@ -606,14 +662,22 @@ pub fn big_button(ui: &mut Ui, pal: &Palette, label: &str, size: Vec2, enabled: 
     if enabled {
         p.rect_filled(Rect::from_min_max(rect.min + Vec2::new(0.0, depth), rect.max), cr, pal.ink);
     }
-    let fill = match (enabled, resp.hovered()) {
-        (false, _) => pal.paper_deep,
-        (true, true) => pal.accent_light,
-        (true, false) => pal.accent,
-    };
+    let hot = ui.ctx().animate_bool_with_time(resp.id.with("hot"), enabled && resp.hovered(), 0.14);
+    let fill = if enabled { pal.accent.lerp_to_gamma(pal.accent_light, hot) } else { pal.paper_deep };
+    // it rises to meet the mouse
+    let face = face.translate(Vec2::new(0.0, -1.5 * hot * (1.0 - press / depth)));
     let fg = if enabled { pal.accent_fg } else { pal.ink_soft };
     p.rect(face, cr, fill, Stroke::new((pal.line + 0.5).max(1.8), if enabled { pal.ink } else { pal.ink_soft }), StrokeKind::Inside);
-    p.text(face.center(), Align2::CENTER_CENTER, label, fit(p, label, black(22.0), size.x - 24.0), fg);
+    if hot > 0.0 {
+        // a light band sweeps over it once
+        let band = face.left() - 40.0 + (face.width() + 80.0) * hot;
+        if hot < 1.0 {
+            let clip = p.with_clip_rect(face.shrink(3.0));
+            clip.line_segment([Pos2::new(band - 14.0, face.bottom()), Pos2::new(band + 14.0, face.top())], Stroke::new(16.0_f32, pal.paper_light.gamma_multiply(0.35)));
+        }
+    }
+    let font = fit(p, label, black(22.0 + hot * 0.8), size.x - 24.0);
+    p.text(face.center(), Align2::CENTER_CENTER, label, font, fg);
     pointer(resp, enabled)
 }
 
@@ -623,8 +687,10 @@ pub fn button(ui: &mut Ui, pal: &Palette, label: &str, enabled: bool) -> Respons
     let g = ui.painter().layout_no_wrap(label.to_owned(), bold(13.5), col);
     let (rect, resp) =
         ui.allocate_exact_size(Vec2::new(g.size().x + 24.0, 32.0), if enabled { Sense::click() } else { Sense::hover() });
-    let hot = enabled && resp.hovered();
-    let (fill, text) = if hot { (pal.ink, pal.paper) } else { (pal.paper_light, col) };
+    let hot = ui.ctx().animate_bool_with_time(resp.id.with("hot"), enabled && resp.hovered(), 0.12);
+    let down = ui.ctx().animate_bool_with_time(resp.id.with("down"), enabled && resp.is_pointer_button_down_on(), 0.05);
+    let (fill, text) = (pal.paper_light.lerp_to_gamma(pal.ink, hot), col.lerp_to_gamma(pal.paper, hot));
+    let rect = rect.translate(Vec2::new(0.0, down * 2.0 - hot));
     ui.painter().rect(rect, pal.cr(9.0), fill, Stroke::new(pal.line, col), StrokeKind::Inside);
     ui.painter().text(rect.center(), Align2::CENTER_CENTER, label, bold(13.5), text);
     pointer(resp, enabled)
@@ -635,8 +701,11 @@ pub fn accent_button(ui: &mut Ui, pal: &Palette, label: &str, enabled: bool) -> 
     let g = ui.painter().layout_no_wrap(label.to_owned(), bold(13.5), pal.accent_fg);
     let (rect, resp) =
         ui.allocate_exact_size(Vec2::new(g.size().x + 24.0, 32.0), if enabled { Sense::click() } else { Sense::hover() });
-    let fill = if !enabled { pal.paper_deep } else if resp.hovered() { pal.accent_light } else { pal.accent };
+    let hot = ui.ctx().animate_bool_with_time(resp.id.with("hot"), enabled && resp.hovered(), 0.12);
+    let down = ui.ctx().animate_bool_with_time(resp.id.with("down"), enabled && resp.is_pointer_button_down_on(), 0.05);
+    let fill = if enabled { pal.accent.lerp_to_gamma(pal.accent_light, hot) } else { pal.paper_deep };
     let fg = if enabled { pal.accent_fg } else { pal.ink_soft };
+    let rect = rect.translate(Vec2::new(0.0, down * 2.0 - hot));
     ui.painter().rect(rect, pal.cr(9.0), fill, Stroke::new(pal.line, pal.ink), StrokeKind::Inside);
     ui.painter().text(rect.center(), Align2::CENTER_CENTER, label, bold(13.5), fg);
     pointer(resp, enabled)
@@ -696,13 +765,132 @@ pub fn toggle(ui: &mut Ui, pal: &Palette, on: &mut bool) -> bool {
     if clicked {
         *on = !*on;
     }
-    let t = ui.ctx().animate_bool_with_time(resp.id, *on, 0.12);
+    let t = ui.ctx().animate_bool_with_time(resp.id, *on, 0.16);
+    let hot = ui.ctx().animate_bool_with_time(resp.id.with("hot"), resp.hovered(), 0.1);
     let cr = pal.cr(12.0);
-    ui.painter().rect(rect, cr, if *on { pal.accent } else { pal.paper_deep }, Stroke::new(pal.line, pal.ink), StrokeKind::Inside);
+    ui.painter().rect(rect, cr, pal.paper_deep.lerp_to_gamma(pal.accent, t), Stroke::new(pal.line, pal.ink), StrokeKind::Inside);
     let x = egui::lerp(rect.left() + 12.0..=rect.right() - 12.0, t);
-    ui.painter().circle(Pos2::new(x, rect.center().y), 6.5, if *on { pal.paper_light } else { pal.ink }, Stroke::new(pal.line, pal.ink));
+    // the knob grows on the way over
+    let r = 6.5 + (t * std::f32::consts::PI).sin() * 1.8 + hot * 0.7;
+    ui.painter().circle(Pos2::new(x, rect.center().y), r, pal.ink.lerp_to_gamma(pal.paper_light, t), Stroke::new(pal.line, pal.ink));
     pointer(resp, true);
     clicked
+}
+
+/// A small button that shows whether it is the chosen one.
+pub fn chip(ui: &mut Ui, pal: &Palette, label: &str, on: bool) -> Response {
+    let g = ui.painter().layout_no_wrap(label.to_owned(), bold(13.0), pal.ink);
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(g.size().x + 22.0, 28.0), Sense::click());
+    let hot = ui.ctx().animate_bool_with_time(resp.id.with("hot"), resp.hovered() && !on, 0.1);
+    let lit = ui.ctx().animate_bool_with_time(resp.id.with("on"), on, 0.14);
+    let fill = pal.paper_light.lerp_to_gamma(pal.paper_deep, hot).lerp_to_gamma(pal.ink, lit);
+    let rect = rect.translate(Vec2::new(0.0, -hot));
+    ui.painter().rect(rect, pal.cr(14.0), fill, Stroke::new(pal.line, pal.ink), StrokeKind::Inside);
+    ui.painter().text(rect.center(), Align2::CENTER_CENTER, label, bold(13.0), pal.ink.lerp_to_gamma(pal.paper, lit));
+    pointer(resp, true)
+}
+
+/// A named number between two limits. Returns the new one while it is dragged.
+#[allow(clippy::too_many_arguments)]
+pub fn slider(ui: &mut Ui, pal: &Palette, width: f32, name: &str, tip: &str, value: f64, min: f64, max: f64, whole: bool) -> Option<f64> {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, 42.0), Sense::click_and_drag());
+    let track = Rect::from_min_max(Pos2::new(rect.left() + 8.0, rect.bottom() - 14.0), Pos2::new(rect.right() - 8.0, rect.bottom() - 6.0));
+    let span = (max - min).max(1e-9);
+    let mut new = None;
+    if let Some(at) = resp.interact_pointer_pos().filter(|_| resp.dragged() || resp.clicked() || resp.is_pointer_button_down_on()) {
+        let part = ((at.x - track.left()) / track.width()).clamp(0.0, 1.0) as f64;
+        // steps a hand can hit
+        let step = if whole { 1.0 } else if span > 20.0 { 0.5 } else if span > 4.0 { 0.1 } else { 0.01 };
+        let v = (((min + part * span) / step).round() * step).clamp(min, max);
+        let v = (v * 1000.0).round() / 1000.0;
+        if (v - value).abs() > 1e-6 {
+            new = Some(v);
+        }
+    }
+    let shown = new.unwrap_or(value);
+    let hot = ui.ctx().animate_bool_with_time(resp.id.with("hot"), resp.hovered() || resp.dragged(), 0.12);
+    let part = ui.ctx().animate_value_with_time(resp.id.with("part"), (((shown - min) / span).clamp(0.0, 1.0)) as f32, if resp.dragged() { 0.03 } else { 0.16 });
+    let p = ui.painter();
+    let word = if whole { format!("{shown:.0}") } else if span > 4.0 { format!("{shown:.1}") } else { format!("{shown:.2}") };
+    let w = p.layout_no_wrap(word.clone(), bold(14.0), pal.ink).size().x;
+    p.text(Pos2::new(rect.left(), rect.top() + 10.0), Align2::LEFT_CENTER, name, fit(p, name, bold(14.0), width - w - 16.0), pal.ink);
+    p.text(Pos2::new(rect.right(), rect.top() + 10.0), Align2::RIGHT_CENTER, word, bold(14.0), pal.ink);
+    let cr = pal.cr(4.0);
+    p.rect(track, cr, pal.paper_deep, Stroke::new(1.4_f32, pal.ink), StrokeKind::Outside);
+    let x = egui::lerp(track.left()..=track.right(), part);
+    p.rect_filled(Rect::from_min_max(track.min, Pos2::new(x, track.bottom())), cr, pal.accent);
+    p.circle(Pos2::new(x, track.center().y), 7.5 + hot * 2.0, pal.paper_light, Stroke::new(pal.line + 0.4, pal.ink));
+    let resp = pointer(resp, true);
+    if !tip.is_empty() && !resp.dragged() {
+        resp.on_hover_text(tip);
+    }
+    new
+}
+
+/// The little drawing beside a tab's name. `hover` (0 to 1) makes it move.
+pub fn tab_icon(p: &Painter, tab: &str, c: Pos2, ink: Color32, hover: f32, accent: Color32) {
+    let s = Stroke::new(2.1_f32, ink);
+    let v = |x: f32, y: f32| c + Vec2::new(x, y);
+    let line = |a: Pos2, b: Pos2| {
+        p.line_segment([a, b], s);
+    };
+    let bob = (hover * std::f32::consts::PI).sin() * 2.0;
+    match tab {
+        "Play" => {
+            let d = hover * 1.6;
+            p.add(egui::Shape::convex_polygon(vec![v(-5.0 + d, -7.0), v(7.0 + d, 0.0), v(-5.0 + d, 7.0)], if hover > 0.0 { accent } else { ink }, s));
+        }
+        "Modules" => {
+            // three sliders, whose knobs move
+            for (i, (y, x)) in [(-5.5, 3.0), (0.0, -3.0), (5.5, 1.0)].into_iter().enumerate() {
+                line(v(-7.5, y), v(7.5, y));
+                let x = x * (1.0 - 2.0 * hover * if i == 2 { 0.4 } else { 1.0 });
+                p.circle(v(x, y), 2.7, if hover > 0.0 { accent } else { ink }, Stroke::new(1.2_f32, ink));
+            }
+        }
+        "Builds" => {
+            let lid = -3.0 - bob * 1.5;
+            p.rect_stroke(Rect::from_min_max(v(-7.0, -2.0), v(7.0, 7.0)), CornerRadius::same(2), s, StrokeKind::Middle);
+            line(v(-8.5, lid - 1.5), v(8.5, lid - 1.5));
+            line(v(0.0, -2.0), v(0.0, 2.0));
+        }
+        "Menu style" => {
+            let t = hover * 0.35;
+            let turn = |x: f32, y: f32| v(x * t.cos() - y * t.sin(), x * t.sin() + y * t.cos());
+            p.line_segment([turn(6.5, -7.0), turn(-1.5, 1.5)], Stroke::new(3.0_f32, ink));
+            p.circle(turn(-4.0, 4.5), 3.6, accent, Stroke::new(1.6_f32, ink));
+        }
+        "Logs" => {
+            for (i, (y, w)) in [(-6.0, 7.0), (-2.0, 3.0 + 4.0 * hover), (2.0, 6.0), (6.0, 1.0 + 5.0 * hover)].into_iter().enumerate() {
+                let _ = i;
+                line(v(-7.0, y), v(w, y));
+            }
+        }
+        "Updates" => {
+            let tip = 3.0 + bob * 1.4;
+            line(v(0.0, -7.5 + bob), v(0.0, tip));
+            line(v(-4.2, tip - 4.2), v(0.0, tip));
+            line(v(4.2, tip - 4.2), v(0.0, tip));
+            line(v(-7.0, 7.5), v(7.0, 7.5));
+        }
+        "Settings" => {
+            let turn = hover * 0.9;
+            for i in 0..8 {
+                let a = turn + i as f32 * std::f32::consts::FRAC_PI_4;
+                line(v(a.cos() * 4.8, a.sin() * 4.8), v(a.cos() * 7.8, a.sin() * 7.8));
+            }
+            p.circle_stroke(c, 4.6, s);
+            p.circle_filled(c, 1.6, ink);
+        }
+        _ => {
+            // a heart that beats
+            let k = 1.0 + bob * 0.12;
+            for x in [-3.2, 3.2] {
+                p.circle_filled(v(x * k, -2.2 * k), 3.9 * k, if hover > 0.0 { accent } else { ink });
+            }
+            p.add(egui::Shape::convex_polygon(vec![v(-6.6 * k, -0.2 * k), v(6.6 * k, -0.2 * k), v(0.0, 7.4 * k)], if hover > 0.0 { accent } else { ink }, Stroke::NONE));
+        }
+    }
 }
 
 pub fn card(p: &Painter, pal: &Palette, rect: Rect, fill: Color32) {

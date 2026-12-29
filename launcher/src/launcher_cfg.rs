@@ -29,6 +29,7 @@ pub struct LauncherConfig {
     pub welcomed: bool, // the welcome screen has been closed once
     /// Ask GitHub now and then whether there is a newer launcher.
     pub check_updates: bool,
+    pub layout: u8, // 0 = tabs on the left, 1 = tabs along the top
 }
 
 impl Default for LauncherConfig {
@@ -78,6 +79,7 @@ impl Default for LauncherConfig {
             language: 0,
             welcomed: false,
             check_updates: true,
+            layout: 0,
         }
     }
 }
@@ -103,6 +105,7 @@ impl LauncherConfig {
         cfg.launcher_corners = cfg.launcher_corners.min(2);
         cfg.border_weight = cfg.border_weight.min(2);
         cfg.language = cfg.language.min(7);
+        cfg.layout = cfg.layout.min(1);
         cfg
     }
 

@@ -916,7 +916,7 @@ static void cfg_init_defaults(void) {
     cfg_reset_layout();
 }
 
-static int build_cfg_path_w(uint16_t *out_dir, uint16_t *out_file, uint32_t cap) {
+static int build_data_path_w(const char *name, uint16_t *out_dir, uint16_t *out_file, uint32_t cap) {
     if (!g_ui.fn_getenv) return 0;
     char dir_a[260];
     uint32_t n = g_ui.fn_getenv("LOCALAPPDATA", dir_a, 220);
@@ -925,15 +925,19 @@ static int build_cfg_path_w(uint16_t *out_dir, uint16_t *out_file, uint32_t cap)
         if (n == 0 || n >= 220) return 0;
     }
     uint64_t p = str_append(dir_a, n, sizeof(dir_a), "\\Yorune");
-    if (p + 20 >= cap) return 0;
+    if (p + 24 >= cap) return 0;
     for (uint64_t i = 0; i <= p; i++) out_dir[i] = (uint16_t)(uint8_t)dir_a[i];
 
     char file_a[280];
     uint64_t pf = str_copy(file_a, sizeof(file_a), dir_a);
-    pf = str_append(file_a, pf, sizeof(file_a), "\\sidebar_ui.bin");
+    pf = str_append(file_a, pf, sizeof(file_a), name);
     if (pf + 1 >= cap) return 0;
     for (uint64_t i = 0; i <= pf; i++) out_file[i] = (uint16_t)(uint8_t)file_a[i];
     return 1;
+}
+
+static int build_cfg_path_w(uint16_t *out_dir, uint16_t *out_file, uint32_t cap) {
+    return build_data_path_w("\\sidebar_ui.bin", out_dir, out_file, cap);
 }
 
 static uint32_t cfg_checksum(const UiConfig *c) {
@@ -3359,6 +3363,215 @@ static void render_classic_switcher_pill(uint8_t *base) {
 }
 
 /* ============================================================================
+ * The launcher's Modules page
+ *
+ * The launcher writes module_edits.txt: "YORUNE1 <number>" and then one change per line,
+ * "module<tab>setting<tab>value". "@on" switches the module, "@key" sets its key. A file is used once,
+ * when its number is new. modules_live.txt tells the launcher how everything is set right now.
+ * ============================================================================ */
+#define EDITS_EVERY_MS          300
+#define LIVE_EVERY_MS           1000
+
+static int64_t  g_edits_ms, g_live_ms;
+static uint32_t g_edits_seen, g_live_hash;
+static uint8_t  g_edits_ready;
+
+static int32_t parse_int(const char *s) {
+    int neg = (*s == '-');
+    int64_t v = 0;
+    for (s += neg; *s >= '0' && *s <= '9' && v < 0x7FFFFFFF; s++) v = v * 10 + (*s - '0');
+    if (v > 0x7FFFFFFF) v = 0x7FFFFFFF;
+    return (int32_t)(neg ? -v : v);
+}
+
+static float parse_float(const char *s) {
+    int neg = (*s == '-');
+    float v = 0.0f, part = 0.1f;
+    for (s += neg; *s >= '0' && *s <= '9'; s++) v = v * 10.0f + (float)(*s - '0');
+    if (*s == '.') for (s++; *s >= '0' && *s <= '9'; s++, part *= 0.1f) v += (float)(*s - '0') * part;
+    return neg ? -v : v;
+}
+
+/* The module's setting with this name, or nothing. */
+static uint8_t *find_setting(void *mod, const char *name) {
+    void **beg = *(void ***)((uint8_t *)mod + 0x48u), **end = *(void ***)((uint8_t *)mod + 0x50u);
+    for (int i = 0; beg && end && beg + i < end && i < 64; i++) {
+        if (beg[i] && str_eq_ci(std_str_cstr((const MsvcStdString *)beg[i]), name)) return (uint8_t *)beg[i];
+    }
+    return (uint8_t *)0;
+}
+
+static void apply_edit(void *mod, const char *name, const char *key, const char *value) {
+    if (str_eq_ci(key, "@on")) {
+        uint8_t want = parse_int(value) != 0;
+        if (!str_eq_ci(name, "ClickGui") && mod_is_enabled(mod) != want) mod_set_enabled(mod, want);
+        return;
+    }
+    if (str_eq_ci(key, "@key")) {
+        int vk = parse_int(value);
+        if (vk >= 0 && vk < 256) mod_set_keybind(mod, vk);
+        return;
+    }
+    uint8_t *e = find_setting(mod, key);
+    void *val = e ? *(void **)(e + 0x48u) : (void *)0;
+    if (!val) return;
+    void *low = *(void **)(e + 0x58u), *high = *(void **)(e + 0x60u);
+    switch (*(uint32_t *)(e + 0x40u)) {
+    case VT_BOOL:
+        *(uint8_t *)val = parse_int(value) != 0;
+        break;
+    case VT_FLOAT:
+        if (low && high) *(float *)val = f_clamp(parse_float(value), *(float *)low, *(float *)high);
+        break;
+    case VT_INT:
+        if (low && high) *(int32_t *)val = i_clamp(parse_int(value), *(int32_t *)low, *(int32_t *)high);
+        break;
+    case VT_ENUM: {
+        uint8_t *list = *(uint8_t **)(e + 0x68u);
+        int64_t count = list ? (*(uint8_t **)(list + 0x10u) - *(uint8_t **)(list + 0x08u)) / 0x70 : 0;
+        int32_t v = parse_int(value);
+        if (v >= 0 && v < count) *(int32_t *)val = v;
+        break;
+    }
+    }
+}
+
+static void *open_data_file(uint8_t *base, const char *name, int writing) {
+    resolve_win32_apis(base);
+    if (!g_ui.fn_create_file || !g_ui.fn_read_file || !g_ui.fn_write_file || !g_ui.fn_close_handle) return (void *)0;
+    uint16_t dir_w[300], file_w[300];
+    if (!build_data_path_w(name, dir_w, file_w, 300)) return (void *)0;
+    void *h = writing ? g_ui.fn_create_file(file_w, 0x40000000u, 1u, (void *)0, 2u, 0x80u, (void *)0)
+                      : g_ui.fn_create_file(file_w, 0x80000000u, 7u, (void *)0, 3u, 0x80u, (void *)0);
+    return h == (void *)(intptr_t)-1 ? (void *)0 : h;
+}
+
+static void edits_poll(uint8_t *base, int64_t now) {
+    if (now - g_edits_ms < EDITS_EVERY_MS) return;
+    g_edits_ms = now;
+    static char text[4096];
+    uint32_t got = 0;
+    void *h = open_data_file(base, "\\module_edits.txt", 0);
+    if (h) {
+        int32_t ok = g_ui.fn_read_file(h, text, sizeof(text) - 1, &got, (void *)0);
+        g_ui.fn_close_handle(h);
+        if (!ok) got = 0;
+    }
+    text[got] = 0;
+    static const char head[] = "YORUNE1 ";
+    int same = got > 8;
+    for (int i = 0; same && i < 8; i++) same = text[i] == head[i];
+    uint32_t number = same ? (uint32_t)parse_int(text + 8) : 0;
+    /* What is there at the start is already in the settings the client has just loaded. */
+    if (!g_edits_ready) { g_edits_ready = 1; g_edits_seen = number; return; }
+    if (!number || number == g_edits_seen) return;
+    /* The last line is always complete: the launcher ends the file with a dot. */
+    if (got < 2 || text[got - 1] != '.') return;
+    g_edits_seen = number;
+    collect_all_modules(base);
+    char *p = text;
+    while (*p && *p != '\n') p++;
+    for (uint8_t more = *p != 0; more; ) {
+        char *part[3] = { ++p, 0, 0 };
+        int n = 1;
+        for (; *p && *p != '\n'; p++) {
+            if (*p == '\r') *p = 0;
+            else if (*p == '\t') { *p = 0; if (n < 3) part[n++] = p + 1; }
+        }
+        if (!*p) break;                       /* the dot */
+        *p = 0;
+        for (int i = 0; n == 3 && i < g_ui.mod_count; i++) {
+            if (str_eq_ci(g_ui.mods[i].name, part[0])) { apply_edit(g_ui.mods[i].mod, g_ui.mods[i].name, part[1], part[2]); break; }
+        }
+    }
+    g_live_ms = 0;                            /* tell the launcher right away */
+}
+
+typedef struct { void *file; uint32_t used; uint32_t hash; char buf[512]; } LiveOut;
+
+static void live_put(LiveOut *o, const char *s) {
+    for (; *s; s++) {
+        o->hash = (o->hash ^ (uint8_t)*s) * 0x01000193u;
+        if (!o->file) continue;
+        o->buf[o->used++] = *s;
+        if (o->used == sizeof(o->buf)) {
+            uint32_t written = 0;
+            g_ui.fn_write_file(o->file, o->buf, o->used, &written, (void *)0);
+            o->used = 0;
+        }
+    }
+}
+
+static void live_number(LiveOut *o, int64_t v) {
+    char t[24];
+    int i = 23;
+    uint64_t u = v < 0 ? (uint64_t)-v : (uint64_t)v;
+    t[i] = 0;
+    do { t[--i] = (char)('0' + u % 10); u /= 10; } while (u && i > 1);
+    if (v < 0) t[--i] = '-';
+    live_put(o, t + i);
+}
+
+/* Four decimals, which is finer than any slider. */
+static void live_fraction(LiveOut *o, float f) {
+    if (!(f > -1.0e9f && f < 1.0e9f)) f = 0.0f;
+    if (f < 0.0f) { live_put(o, "-"); f = -f; }
+    uint64_t v = (uint64_t)((double)f * 10000.0 + 0.5);
+    live_number(o, (int64_t)(v / 10000));
+    char t[6] = { '.', (char)('0' + v / 1000 % 10), (char)('0' + v / 100 % 10), (char)('0' + v / 10 % 10), (char)('0' + v % 10), 0 };
+    live_put(o, t);
+}
+
+static void live_everything(LiveOut *o) {
+    live_put(o, "YORUNE1\n");
+    for (int m = 0; m < g_ui.mod_count; m++) {
+        void *mod = g_ui.mods[m].mod;
+        live_put(o, g_ui.mods[m].name);
+        live_put(o, "\t@on\t");  live_number(o, mod_is_enabled(mod) != 0);
+        live_put(o, "\t@key\t"); live_number(o, mod_get_keybind(mod));
+        void **beg = *(void ***)((uint8_t *)mod + 0x48u), **end = *(void ***)((uint8_t *)mod + 0x50u);
+        for (int i = 0; beg && end && beg + i < end && i < 64; i++) {
+            uint8_t *e = (uint8_t *)beg[i];
+            void *val = e ? *(void **)(e + 0x48u) : (void *)0;
+            uint32_t kind = e ? *(uint32_t *)(e + 0x40u) : 99u;
+            if (!val || !(kind == VT_BOOL || kind == VT_INT || kind == VT_FLOAT || kind == VT_ENUM)) continue;
+            live_put(o, "\t");
+            live_put(o, std_str_cstr((const MsvcStdString *)e));
+            live_put(o, "\t");
+            if (kind == VT_FLOAT) live_fraction(o, *(float *)val);
+            else live_number(o, kind == VT_BOOL ? *(uint8_t *)val != 0 : *(int32_t *)val);
+        }
+        live_put(o, "\n");
+    }
+    live_put(o, ".");
+}
+
+static void live_poll(uint8_t *base, int64_t now) {
+    if (g_live_ms != 0 && now - g_live_ms < LIVE_EVERY_MS) return;
+    g_live_ms = now;
+    collect_all_modules(base);
+    LiveOut o;
+    o.file = (void *)0; o.used = 0; o.hash = 0x811C9DC5u;
+    live_everything(&o);                      /* only adds it up */
+    if (o.hash == g_live_hash) return;
+    uint32_t hash = o.hash;
+    o.file = open_data_file(base, "\\modules_live.txt", 1);
+    if (!o.file) return;
+    o.used = 0;
+    live_everything(&o);
+    uint32_t written = 0;
+    if (o.used) g_ui.fn_write_file(o.file, o.buf, o.used, &written, (void *)0);
+    g_ui.fn_close_handle(o.file);
+    g_live_hash = hash;
+}
+
+static void launcher_poll(uint8_t *base, int64_t now) {
+    if (*(uint8_t *)(base + RVA_MODMGR_INIT) != 1u) return;
+    edits_poll(base, now);
+    live_poll(base, now);
+}
+
+/* ============================================================================
  * Hook Entrypoints
  * ============================================================================ */
 void cgui_render_dispatch(void) {
@@ -3366,6 +3579,7 @@ void cgui_render_dispatch(void) {
     g_ui.base = base;
     int64_t now = get_now_ms(base);
     cfg_poll_reload(base, now);
+    launcher_poll(base, now);
     if (g_ui.prev_ms != 0) {
         int64_t diff = now - g_ui.prev_ms;
         g_ui.dt = (diff > 0) ? f_clamp((float)diff / 1000.0f, 0.001f, 0.05f) : 0.016f;
@@ -3458,6 +3672,7 @@ static struct { void *entry; float total; } g_pop_total[12];
 static uint8_t hud_begin_ex(uint8_t *base, int64_t now, uint8_t require_ink) {
     g_ui.base = base;
     cfg_poll_reload(base, now);
+    launcher_poll(base, now);
     if (require_ink && g_cfg.panel_look != LOOK_YORUNE) return 0;
     uint8_t *ci = *(uint8_t **)(base + RVA_CLIENT_INSTANCE);
     uint8_t *gd = ci ? *(uint8_t **)(ci + OFF_CI_GUI_DATA) : (uint8_t *)0;

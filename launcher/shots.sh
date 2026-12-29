@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Photographs the launcher's screens with its own empty settings.  shots.sh <out.png> [update]
 S=$(mktemp -d); mkdir -p $S/data $S/out; X="$(cd "$(dirname "$0")" && pwd)/target/shots/release/yorune-launcher.exe"
+[ "$2" = pages ] && export YORUNE_SHOTS_PAGES=1 && mkdir -p $S/data/Yorune/Configs && cp "${3:-/dev/null}" $S/data/Yorune/Configs/default.conf
 [ "$2" = update ] && export YORUNE_SHOTS_UPDATE=1
 [ "$2" = wait ] && export YORUNE_SHOTS_WAIT=1 YORUNE_PRETEND_VERSION="$3"      # an older launcher that nobody touches
 if [ "$2" = run ]; then      # shots.sh <out.png> run <game.exe> <version> <client.dll> <where to put the new client>
@@ -13,7 +14,7 @@ from PIL import Image
 ims=[]
 for f in sorted(glob.glob(sys.argv[1]+"/*.rgba")):
     w,h=map(int,re.search(r"_(\d+)x(\d+)",f).groups()); ims.append(Image.frombytes("RGBA",(w,h),open(f,"rb").read()).convert("RGB"))
-W=max(i.width for i in ims); H=max(i.height for i in ims); ims=ims[:12]; s=Image.new("RGB",(W*2,H*((len(ims)+1)//2)),"gray")
+W=max(i.width for i in ims); H=max(i.height for i in ims); ims=ims[:14]; s=Image.new("RGB",(W*2,H*((len(ims)+1)//2)),"gray")
 for k,i in enumerate(ims): s.paste(i,((k%2)*W,(k//2)*H))
 s.save(sys.argv[2]); print(s.size)
 PY

@@ -13,7 +13,7 @@ use eframe::egui::{
     self, Align2, Color32, CornerRadius, Label, Pos2, Rect, RichText, ScrollArea, Sense, Stroke, StrokeKind, UiBuilder,
     Vec2,
 };
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -21,9 +21,15 @@ use std::sync::{mpsc, Arc};
 use std::thread;
 use std::time::{Duration, Instant};
 
+mod modules_page;
+mod sidebar;
+use modules_page::ModulesPage;
+use sidebar::{Posing, SIDE_W};
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Tab {
     Launch,
+    Modules,
     Builds,
     Theme,
     Logs,
@@ -398,6 +404,13 @@ pub struct LauncherApp {
     did_auto_load: bool,
     update: Option<Update>,
     newer: Newer,
+    modules_page: ModulesPage,
+    /// where she stands, by place
+    poses: HashMap<&'static str, Posing>,
+    /// when the open page was opened
+    tab_since: Instant,
+    /// when the mouse or keyboard was last used
+    last_touch: Instant,
 }
 
 impl LauncherApp {
@@ -478,6 +491,10 @@ impl LauncherApp {
             did_auto_load: false,
             update: None,
             newer: Newer::new(),
+            modules_page: ModulesPage::new(),
+            poses: HashMap::new(),
+            tab_since: Instant::now(),
+            last_touch: Instant::now(),
         };
         app.log_event("Launcher initialized");
         app.reload_game_log();
@@ -846,11 +863,19 @@ fn short_version(v: &str) -> String {
 }
 
 impl eframe::App for LauncherApp {
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        // the last change may be a quarter of a second old
+        if let Some(m) = self.modules_page.modules.as_mut().filter(|m| m.waiting()) {
+            m.write();
+        }
+    }
+
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.drain_worker(ctx);
         self.drain_update();
         self.look_for_newer(ctx);
         self.poll_runtime();
+        self.tick_modules();
         #[cfg(feature = "shots")]
         self.take_shots(ctx);
 
@@ -865,6 +890,9 @@ impl eframe::App for LauncherApp {
             self.visual_key = key;
             theme::apply_visuals(ctx, &pal);
         }
+        if ctx.input(|i| !i.events.is_empty() || i.pointer.is_moving()) {
+            self.last_touch = Instant::now();
+        }
 
         let mascot_tab = !self.cfg.welcomed || matches!(self.tab, Tab::Launch | Tab::Credits | Tab::Updates) || self.update.is_some() && self.tab == Tab::Builds;
         let repaint_ms = if mascot_tab && self.cfg.mascot_animated {
@@ -874,39 +902,65 @@ impl eframe::App for LauncherApp {
         } else {
             450
         };
-        ctx.request_repaint_after(Duration::from_millis(repaint_ms));
+        // Nobody is looking: save the work.
+        let away = !ctx.input(|i| i.focused) && !self.busy;
+        ctx.request_repaint_after(Duration::from_millis(if away { repaint_ms.max(120) } else { repaint_ms }));
 
-        egui::TopBottomPanel::top("nav")
-            .exact_height(NAV_H)
-            .show_separator_line(false)
-            .frame(egui::Frame::NONE.fill(pal.paper))
-            .show(ctx, |ui| self.render_nav(ui, ctx, &pal));
+        // The welcome screen has no tabs yet.
+        let side = self.cfg.layout == 0 && self.cfg.welcomed;
+        if side {
+            egui::SidePanel::left("side")
+                .exact_width(SIDE_W)
+                .resizable(false)
+                .show_separator_line(false)
+                .frame(egui::Frame::NONE.fill(pal.paper_deep))
+                .show(ctx, |ui| self.render_sidebar(ui, &pal));
+            egui::TopBottomPanel::top("strip")
+                .exact_height(44.0)
+                .show_separator_line(false)
+                .frame(egui::Frame::NONE.fill(pal.paper))
+                .show(ctx, |ui| {
+                    let full = ui.max_rect();
+                    if ui.interact(full, ui.id().with("drag"), Sense::click_and_drag()).drag_started() {
+                        ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
+                    }
+                    self.window_buttons(ui, ctx, &pal, full, full.center().y + 2.0);
+                });
+        } else {
+            egui::TopBottomPanel::top("nav")
+                .exact_height(NAV_H)
+                .show_separator_line(false)
+                .frame(egui::Frame::NONE.fill(pal.paper))
+                .show(ctx, |ui| self.render_nav(ui, ctx, &pal));
+        }
 
         egui::CentralPanel::default().frame(egui::Frame::NONE.fill(pal.paper)).show(ctx, |ui| {
             if !self.cfg.welcomed {
                 self.render_welcome(ui, &pal);
                 return;
             }
-            if self.tab == Tab::Launch {
-                self.render_launch_tab(ui, &pal);
-                return;
+            // A newly opened page slides in and fades up.
+            let come = if self.cfg.mascot_animated { (self.tab_since.elapsed().as_secs_f32() / 0.26).min(1.0) } else { 1.0 };
+            if come < 1.0 {
+                ctx.request_repaint();
             }
-            if self.tab == Tab::Builds && self.update.is_some() {
-                self.render_update(ui, &pal);
-                return;
+            let left = (1.0 - come).powi(3);
+            let area = ui.max_rect().translate(if side { Vec2::new(0.0, left * 34.0) } else { Vec2::new(left * 40.0, 0.0) });
+            let mut whole = ui.new_child(UiBuilder::new().max_rect(area));
+            whole.multiply_opacity(1.0 - left);
+            let ui = &mut whole;
+            match self.tab {
+                Tab::Launch => return self.render_launch_tab(ui, &pal),
+                Tab::Builds if self.update.is_some() => return self.render_update(ui, &pal),
+                Tab::Updates => return self.render_updates_tab(ui, &pal),
+                Tab::Credits => return self.render_credits_tab(ui, &pal),
+                _ => {}
             }
-            if self.tab == Tab::Updates {
-                self.render_updates_tab(ui, &pal);
-                return;
-            }
-            if self.tab == Tab::Credits {
-                self.render_credits_tab(ui, &pal);
-                return;
-            }
-            let area = ui.max_rect();
-            let inner = Rect::from_min_max(area.min + Vec2::new(MARGIN, 10.0), area.max - Vec2::new(MARGIN, 24.0));
+            let margin = if side { 26.0 } else { MARGIN };
+            let inner = Rect::from_min_max(area.min + Vec2::new(margin, if side { 0.0 } else { 10.0 }), area.max - Vec2::new(margin, 20.0));
             let mut page = ui.new_child(UiBuilder::new().max_rect(inner));
             match self.tab {
+                Tab::Modules => self.render_modules_tab(&mut page, &pal),
                 Tab::Builds => self.render_builds_tab(&mut page, &pal),
                 Tab::Theme => self.render_theme_tab(&mut page, &pal),
                 Tab::Logs => self.render_logs_tab(&mut page, &pal),
@@ -914,7 +968,10 @@ impl eframe::App for LauncherApp {
             }
         });
 
-        self.announce_newer(ctx, &pal);
+        // with the tabs on the left, the button at the top left says it
+        if !side {
+            self.announce_newer(ctx, &pal);
+        }
 
         let screen = ctx.screen_rect();
         let top = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::new("frame")));
@@ -949,6 +1006,7 @@ impl LauncherApp {
         let cy = full.center().y + 2.0;
         for (tab, name) in [
             (Tab::Launch, "Play"),
+            (Tab::Modules, "Modules"),
             (Tab::Builds, "Builds"),
             (Tab::Theme, "Menu style"),
             (Tab::Logs, "Logs"),
@@ -986,11 +1044,15 @@ impl LauncherApp {
                 ctx.request_repaint_after(Duration::from_millis(50));
             }
             if resp.clicked() {
-                self.tab = tab;
+                self.open_tab(tab);
             }
             x += w + 4.0;
         }
 
+        self.window_buttons(ui, ctx, pal, full, cy);
+    }
+
+    fn window_buttons(&self, ui: &mut egui::Ui, ctx: &egui::Context, pal: &Palette, full: Rect, cy: f32) {
         for (i, id) in ["close", "minimize"].into_iter().enumerate() {
             let c = Pos2::new(full.right() - 32.0 - 40.0 * i as f32, cy);
             let resp = ui.interact(Rect::from_center_size(c, Vec2::splat(34.0)), ui.id().with(id), Sense::click());
@@ -1073,7 +1135,7 @@ impl LauncherApp {
         self.newer.progress = None;
         self.newer.note = Some(why);
         self.newer.failed = true;
-        self.tab = Tab::Updates; // where the message is
+        self.open_tab(Tab::Updates); // where the message is
     }
 
     fn get_newer(&mut self, ctx: &egui::Context, release: self_update::Release) {
@@ -1081,7 +1143,7 @@ impl LauncherApp {
         self.newer.progress = Some(0.0);
         self.newer.failed = false;
         self.newer.note = None;
-        self.tab = Tab::Updates;
+        self.open_tab(Tab::Updates);
         let wake = ctx.clone();
         self_update::install(release, self.newer.tx.clone(), move || wake.request_repaint());
     }
@@ -1274,6 +1336,13 @@ impl LauncherApp {
                 pal,
                 self.cfg.halftone_strength,
             );
+        }
+
+        if !credits_mc && self.cfg.welcomed && (self.busy || self.dll_loaded) {
+            let room = Rect::from_min_max(Pos2::new((col_right + 20.0).min(area.right() - 260.0), area.top() + 24.0), area.max - Vec2::new(26.0, 18.0));
+            let pose = if self.busy { "leap" } else { "stand" };
+            self.render_pose(ui, pal, "play", pose, room);
+            return;
         }
 
         let h = (area.height() * 0.97).min(area.width() * 0.56);
@@ -1484,9 +1553,13 @@ impl LauncherApp {
         let mut ui = ui.new_child(UiBuilder::new().max_rect(col));
         let ui = &mut ui;
 
-        let (wm, _) = ui.allocate_exact_size(Vec2::new(col_w, col_w / self.art.wordmark.aspect_ratio()), Sense::hover());
-        theme::image_tinted(ui.painter(), &self.art.wordmark, wm, pal.ink);
-        ui.add_space(18.0);
+        // With the tabs on the left the name is there already.
+        let side = self.cfg.layout == 0;
+        if !side {
+            let (wm, _) = ui.allocate_exact_size(Vec2::new(col_w, col_w / self.art.wordmark.aspect_ratio()), Sense::hover());
+            theme::image_tinted(ui.painter(), &self.art.wordmark, wm, pal.ink);
+            ui.add_space(18.0);
+        }
 
         let game = self.mc_version.as_deref().map(|v| format!("Minecraft {}", short_version(v))).unwrap_or("Minecraft".into());
         let several = self.games.len() > 1;
@@ -1502,8 +1575,8 @@ impl LauncherApp {
         } else {
             tf("{} is closed", &[&game])
         };
-        ui.label(RichText::new(state).font(black(22.0)).color(pal.ink));
-        ui.add_space(4.0);
+        ui.add(Label::new(RichText::new(state).font(black(if side { 34.0 } else { 22.0 })).color(pal.ink)).wrap());
+        ui.add_space(if side { 8.0 } else { 4.0 });
 
         if several {
             self.render_games(ui, pal);
@@ -1536,7 +1609,7 @@ impl LauncherApp {
         {
             row.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if link(ui, pal, if build.is_some() { "Change" } else { "Find one" }).clicked() {
-                    self.tab = Tab::Builds;
+                    self.open_tab(Tab::Builds);
                 }
                 ui.add_space(6.0);
                 ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
@@ -1576,7 +1649,7 @@ impl LauncherApp {
             let r = big_button(ui, pal, &tf("Update for {}", &[&v]), size, true);
             over_launch = r.hovered();
             if r.clicked() {
-                self.tab = Tab::Builds;
+                self.open_tab(Tab::Builds);
                 self.start_update(&ctx);
             }
         } else {
@@ -1632,6 +1705,9 @@ impl LauncherApp {
                 pal.ink
             };
             ui.label(RichText::new(self.status_line.shown()).font(bold(14.0)).color(col));
+        }
+        if side {
+            self.render_active(ui, pal);
         }
     }
 
@@ -2654,6 +2730,14 @@ impl LauncherApp {
             picked = language_grid(ui, pal, w);
             ui.add_space(10.0);
 
+            section_label(ui, pal, "LAYOUT");
+            ui.add_space(4.0);
+            let mut layout = self.cfg.layout as usize;
+            if segmented(ui, pal, 300.0, &["Tabs on the left", "Tabs on top"], &mut layout) {
+                self.cfg.layout = layout as u8;
+                save = true;
+            }
+            ui.add_space(10.0);
             section_label(ui, pal, "LAUNCHER THEME");
             ui.add_space(2.0);
             let gap = 8.0;
@@ -2845,7 +2929,7 @@ impl LauncherApp {
             .unwrap_or_else(|| "Minecraft UWP".to_owned());
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = Vec2::new(6.0, 4.0);
-            pill(ui, pal, "Yorune v0.1.0", pal.accent, pal.accent_fg);
+            pill(ui, pal, &format!("Yorune {}", self_update::version()), pal.accent, pal.accent_fg);
             pill(ui, pal, &mc_label, pal.paper_light, pal.ink);
             pill(ui, pal, "CC BY-NC 4.0", pal.paper_light, pal.ink_soft);
         });
@@ -2959,7 +3043,37 @@ impl LauncherApp {
         let frame = ctx.cumulative_pass_nr();
         let step = (frame / EACH) as usize;
         let small = step >= 8;
-        if std::env::var_os("YORUNE_SHOTS_UPDATE").is_some() {
+        if std::env::var_os("YORUNE_SHOTS_PAGES").is_some() {
+            if step >= 14 {
+                std::process::exit(0);
+            }
+            self.cfg.welcomed = true;
+            self.cfg.check_updates = false;
+            if frame % EACH == 0 {
+                let order = [Tab::Launch, Tab::Modules, Tab::Modules, Tab::Modules, Tab::Builds, Tab::Theme, Tab::Logs, Tab::Updates, Tab::Settings, Tab::Credits, Tab::Modules, Tab::Launch, Tab::Launch, Tab::Modules];
+                self.open_tab(order[step]);
+                self.cfg.launcher_theme = if step == 10 { 6 } else { 0 };
+                self.cfg.language = if step == 13 { 5 } else { 0 };
+                self.cfg.layout = (step == 12) as u8;
+                lang::set(self.cfg.language);
+                self.newer.release = self_update::Release::for_pictures().filter(|_| step >= 3);
+                self.newer.latest = Some(self_update::Latest { version: "26.71.3".into(), notes: vec!["What is new goes here.".into()], newer: None });
+            }
+            self.dll_loaded = step == 11;
+            self.busy = step == 12;
+            if step == 7 {
+                self.newer.progress = Some(0.42);
+            } else {
+                self.newer.progress = None;
+            }
+            match step {
+                1 => self.modules_page.show_for_pictures(0, "Killaura", ""),
+                2 => self.modules_page.show_for_pictures(1, "Arraylist", ""),
+                3 => self.modules_page.show_for_pictures(0, "", "banana"),
+                10 | 13 => self.modules_page.show_for_pictures(0, "SwordBot", ""),
+                _ => {}
+            }
+        } else if std::env::var_os("YORUNE_SHOTS_UPDATE").is_some() {
             if step >= 10 {
                 std::process::exit(0);
             }
@@ -2987,7 +3101,7 @@ impl LauncherApp {
             self.cfg.welcomed = true;
             if self.update.is_none() && self.mc_checked {
                 self.mc_version = std::env::var("YORUNE_GAME_VERSION").ok();
-                self.tab = Tab::Builds;
+                self.open_tab(Tab::Builds);
                 self.start_update(ctx);
             }
             if self.update.as_ref().is_some_and(|u| u.outcome.is_some() && u.began.elapsed().as_secs() > 12) {
@@ -3003,7 +3117,7 @@ impl LauncherApp {
         self.dll_loaded = step % 8 == 2;
         }
         if frame % EACH == 1 {
-            let s = if small { Vec2::new(940.0, 600.0) } else { Vec2::new(1040.0, 640.0) };
+            let s = if small { Vec2::new(1000.0, 620.0) } else { Vec2::new(1160.0, 700.0) };
             ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(s));
         }
         if frame % EACH == EACH - 6 {

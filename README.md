@@ -8,7 +8,7 @@ Yorune is a free client for Minecraft Bedrock 26.71 on Windows, with its own lau
 
 1. Download the zip from the website and unzip it. Keep the two files together.
 2. Open `YoruneLauncher.exe` and press **Launch**.
-3. In a world, press **Insert** to open the menu.
+3. In a world, press **Insert** to open the menu. You can also change your modules on the launcher's Modules page, even while you play.
 
 Many modules are cheats and can get you banned on public servers. Use them in your own worlds, or where the server allows them.
 
@@ -63,6 +63,7 @@ These run without starting the game:
 ```bash
 cd client
 python test_extras_26_71.py      # AutoTool, Criticals, TargetHUD and the other added modules
+python test_edits_26_71.py       # changing modules from the launcher
 python test_fix_26_71.py         # hitboxes and walls
 python test_swordbot_26_71.py
 python test_lang_26_71.py        # menu translations
