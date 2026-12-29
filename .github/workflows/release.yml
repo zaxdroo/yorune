@@ -1,0 +1,21 @@
+# Uploading a tag such as v26.71 publishes a release with the website's zip attached.
+name: Release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          zip=$(ls docs/download/*.zip)
+          sum=$(sha256sum "$zip" | cut -d' ' -f1)
+          grep -q "$sum" docs/index.html   # the website must show the same checksum
+          { cat .github/release-notes.md; printf '\nSHA-256 of the zip: `%s`\n' "$sum"; } > notes.md
+          gh release create "$GITHUB_REF_NAME" "$zip" --verify-tag --title "Yorune ${GITHUB_REF_NAME#v}" --notes-file notes.md
