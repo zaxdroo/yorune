@@ -26,9 +26,13 @@ Not affiliated with Mojang or Microsoft.
 files = {"YoruneLauncher.exe": ROOT / "launcher/target/release/yorune-launcher.exe",
          "Yorune_26_71.dll": ROOT / "client/Yorune_26_71.dll"}
 out = SITE / "download" / f"Yorune-{VERSION}.zip"; out.parent.mkdir(exist_ok=True)
-with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
-    for n, p in files.items(): z.write(p, f"Yorune/{n}")
-    z.writestr("Yorune/README.txt", README.replace("\n", "\r\n"))
+want = {f"Yorune/{n}": p.read_bytes() for n, p in files.items()} | {"Yorune/README.txt": README.replace("\n", "\r\n").encode()}
+have = {}
+if out.exists():
+    with zipfile.ZipFile(out) as z: have = {n: z.read(n) for n in z.namelist()}
+if have != want:                       # same files: keep the zip, so its checksum stays the same
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
+        for n, data in want.items(): z.writestr(n, data)
 b = out.read_bytes()
 info = dict(file=f"download/{out.name}", version=VERSION, mb=f"{len(b) / 1e6:.1f} MB", sha256=hashlib.sha256(b).hexdigest())
 html = SITE / "index.html"
