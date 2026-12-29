@@ -1,0 +1,39 @@
+"""Packs launcher + client into docs/download/ and writes the size and checksum the page shows."""
+import hashlib, json, re, zipfile
+from pathlib import Path
+ROOT = Path(__file__).resolve().parents[2]; SITE = ROOT / "docs"
+VERSION = "26.71"
+README = """YORUNE for Minecraft Bedrock 26.71 (Windows)
+
+1. Unzip this folder anywhere. Keep both files together.
+2. Open YoruneLauncher.exe.
+3. Press Launch. It opens Minecraft and loads Yorune.
+4. In a world, press Insert to open the menu.
+
+Some modules will get you banned on public servers. Use them in your own
+worlds, or where the server allows them.
+
+CREDITS
+Yorune is a modified build of a client by Intop, marioCST, NRGJobro, White and
+HackerHansen, which is based on Horion (https://github.com/horionclient/Horion).
+Licensed under Creative Commons Attribution-NonCommercial 4.0:
+https://creativecommons.org/licenses/by-nc/4.0/
+Changes: ported to Minecraft 26.71, new menu, new launcher, extra modules.
+You may share it with this credit. You may not sell it. No warranty.
+
+Not affiliated with Mojang or Microsoft.
+"""
+files = {"YoruneLauncher.exe": ROOT / "launcher/target/release/yorune-launcher.exe",
+         "Yorune_26_71.dll": ROOT / "client/Yorune_26_71.dll"}
+out = SITE / "download" / f"Yorune-{VERSION}.zip"; out.parent.mkdir(exist_ok=True)
+with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
+    for n, p in files.items(): z.write(p, f"Yorune/{n}")
+    z.writestr("Yorune/README.txt", README.replace("\n", "\r\n"))
+b = out.read_bytes()
+info = dict(file=f"download/{out.name}", version=VERSION, mb=f"{len(b) / 1e6:.1f} MB", sha256=hashlib.sha256(b).hexdigest())
+html = SITE / "index.html"
+if html.exists():
+    s = html.read_text(encoding="utf-8")
+    s = re.sub(r'(data-size>)[^<]*', rf'\g<1>{info["mb"]}', s); s = re.sub(r'(data-sha>)[^<]*', rf'\g<1>{info["sha256"]}', s)
+    html.write_text(s, encoding="utf-8")
+print(json.dumps(info))

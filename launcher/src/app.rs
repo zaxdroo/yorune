@@ -1,0 +1,2382 @@
+use crate::builds::{scan_dll_builds, strip_verbatim, Compat, DllBuild};
+use crate::lang::{self, t, tf, Msg};
+use crate::launcher_cfg::LauncherConfig;
+use crate::theme::{
+    self, big_button, black, body, bold, button, card, heading, label, link, mono, pill, section_label, segmented,
+    toggle, Art, Palette, LAUNCHER_THEMES,
+};
+use crate::ui_config::{UiConfig, EXTRA_SWATCHES, LOOK_YORUNE, PRESETS};
+use crate::win;
+use eframe::egui::{
+    self, Align2, Color32, CornerRadius, Label, Pos2, Rect, RichText, ScrollArea, Sense, Stroke, StrokeKind, UiBuilder,
+    Vec2,
+};
+use std::collections::HashSet;
+use std::fs;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{mpsc, Arc};
+use std::thread;
+use std::time::{Duration, Instant};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Tab {
+    Launch,
+    Builds,
+    Theme,
+    Logs,
+    Settings,
+    Credits,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LogView {
+    Game,
+    Launcher,
+}
+
+enum WorkerMsg {
+    Log(String),
+    Status(Msg),
+    McVersion(Option<String>),
+    JobDone { ok: bool, msg: Msg, loaded: bool },
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Start {
+    Waiting,
+    Running,
+    Quit,
+}
+
+fn hex_rgb(c: [u8; 3]) -> String {
+    format!("#{:02X}{:02X}{:02X}", c[0], c[1], c[2])
+}
+
+/// What the client's own log says about a start that began after `since`.
+fn client_start_state(since: std::time::SystemTime) -> Start {
+    let Some(dir) = crate::data_dir::path() else { return Start::Waiting };
+    let log = dir.join("logs.txt");
+    let fresh = fs::metadata(&log).and_then(|m| m.modified()).map(|t| t >= since).unwrap_or(false);
+    if !fresh {
+        return Start::Waiting;
+    }
+    let bytes = fs::read(&log).unwrap_or_default();
+    let text = String::from_utf8_lossy(&bytes);
+    let run = text.rsplit("Starting up...").next().unwrap_or("");
+    if run.contains("Failed to initialize client") {
+        return Start::Quit;
+    }
+    if run.contains("Initialized client!") {
+        return Start::Running;
+    }
+    Start::Waiting
+}
+
+struct Spark {
+    /// Position normalized to the mascot rect (0..1).
+    x: f32,
+    y: f32,
+    vx: f32,
+    vy: f32,
+    born: Instant,
+    life: f32,
+    size: f32,
+    rot: f32,
+    spin: f32,
+    accent: bool,
+}
+
+struct MascotAnim {
+    start: Instant,
+    rng: u64,
+    next_blink: Instant,
+    blink_end: Option<Instant>,
+    double_blink: bool,
+    was_hovering: bool,
+    was_over_launch: bool,
+    hover_pop_at: Option<Instant>,
+    happy_until: Option<Instant>,
+    click_at: Option<Instant>,
+    shake_at: Option<Instant>,
+    lean_x: f32,
+    lean_ang: f32,
+    sparks: Vec<Spark>,
+}
+
+impl MascotAnim {
+    fn new() -> Self {
+        let now = Instant::now();
+        let seed = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos() as u64)
+            .unwrap_or(0x9E37_79B9_7F4A_7C15)
+            ^ 0xA076_1D64_78BD_642F;
+        let mut s = Self {
+            start: now,
+            rng: if seed == 0 { 1 } else { seed },
+            next_blink: now + Duration::from_millis(1800),
+            blink_end: None,
+            double_blink: false,
+            was_hovering: false,
+            was_over_launch: false,
+            hover_pop_at: None,
+            happy_until: None,
+            click_at: None,
+            shake_at: None,
+            lean_x: 0.0,
+            lean_ang: 0.0,
+            sparks: Vec::new(),
+        };
+        s.next_blink = now + Duration::from_secs_f32(s.rand_range(1.6, 3.0));
+        s
+    }
+
+    fn rand01(&mut self) -> f32 {
+        let mut x = self.rng;
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        self.rng = x;
+        ((x >> 40) as f32) / ((1u32 << 24) as f32)
+    }
+
+    fn rand_range(&mut self, lo: f32, hi: f32) -> f32 {
+        lo + (hi - lo) * self.rand01()
+    }
+
+    fn spawn_sparks(&mut self, count: usize, burst: bool) {
+        let now = Instant::now();
+        let anchors = [(0.22, 0.24), (0.74, 0.16), (0.82, 0.34), (0.16, 0.42), (0.48, 0.09)];
+        for i in 0..count {
+            if self.sparks.len() >= 18 {
+                self.sparks.remove(0);
+            }
+            let (ax, ay) = anchors[i % anchors.len()];
+            let accent = i % 2 == 0;
+            let spread = if burst { 0.16 } else { 0.10 };
+            let vx = self.rand_range(-spread, spread) + if ax < 0.5 { -0.04 } else { 0.04 };
+            let vy = self.rand_range(-0.18, -0.09);
+            let sp = Spark {
+                x: ax + self.rand_range(-0.04, 0.04),
+                y: ay + self.rand_range(-0.04, 0.04),
+                vx,
+                vy,
+                born: now,
+                life: self.rand_range(0.55, if burst { 1.15 } else { 0.85 }),
+                size: self.rand_range(if burst { 8.0 } else { 6.5 }, if burst { 15.0 } else { 11.5 }),
+                rot: self.rand_range(0.0, std::f32::consts::FRAC_PI_2),
+                spin: self.rand_range(-1.6, 1.6),
+                accent,
+            };
+            self.sparks.push(sp);
+        }
+    }
+
+    fn trigger_happy(&mut self, secs: f32, sparks: usize, burst: bool, with_sparks: bool) {
+        let now = Instant::now();
+        let until = now + Duration::from_secs_f32(secs);
+        self.happy_until = Some(match self.happy_until {
+            Some(prev) if prev > until => prev,
+            _ => until,
+        });
+        self.click_at = Some(now);
+        self.shake_at = None;
+        self.blink_end = None;
+        self.double_blink = false;
+        if with_sparks {
+            self.spawn_sparks(sparks, burst);
+        }
+    }
+
+    fn trigger_perk(&mut self) {
+        self.hover_pop_at = Some(Instant::now());
+    }
+
+    fn trigger_shake(&mut self) {
+        self.shake_at = Some(Instant::now());
+        self.happy_until = None;
+    }
+
+    fn is_happy(&self, now: Instant) -> bool {
+        self.happy_until.is_some_and(|t| now < t)
+    }
+
+    fn is_blinking(&self, now: Instant) -> bool {
+        self.blink_end.is_some_and(|t| now < t)
+    }
+
+    fn is_active(&self, now: Instant) -> bool {
+        self.is_happy(now)
+            || self.is_blinking(now)
+            || self.hover_pop_at.is_some_and(|t| now.duration_since(t).as_secs_f32() < 0.35)
+            || self.click_at.is_some_and(|t| now.duration_since(t).as_secs_f32() < 0.45)
+            || self.shake_at.is_some_and(|t| now.duration_since(t).as_secs_f32() < 0.55)
+            || !self.sparks.is_empty()
+    }
+
+    fn tick(&mut self, now: Instant, dt: f32, pointer_norm: Option<Vec2>, animate: bool) {
+        if !animate {
+            self.blink_end = None;
+            self.sparks.clear();
+            self.lean_x = 0.0;
+            self.lean_ang = 0.0;
+            return;
+        }
+        if self.is_happy(now) {
+            if self.next_blink < now + Duration::from_millis(900) {
+                self.next_blink = now + Duration::from_secs_f32(self.rand_range(1.4, 2.8));
+            }
+        } else if let Some(end) = self.blink_end {
+            if now >= end {
+                self.blink_end = None;
+                if self.double_blink {
+                    self.double_blink = false;
+                    self.next_blink = now + Duration::from_millis(125);
+                } else {
+                    self.next_blink = now + Duration::from_secs_f32(self.rand_range(2.6, 5.4));
+                }
+            }
+        } else if now >= self.next_blink {
+            let dur_ms = if self.double_blink { 105 } else { self.rand_range(115.0, 148.0) as u64 };
+            self.blink_end = Some(now + Duration::from_millis(dur_ms));
+            if !self.double_blink && self.rand01() < 0.22 {
+                self.double_blink = true;
+            }
+        }
+
+        let (tx, tang) = match pointer_norm {
+            Some(v) => (v.x * 5.0, v.x * 0.014),
+            None => (0.0, 0.0),
+        };
+        let k = (dt * 7.5).min(1.0);
+        self.lean_x += (tx - self.lean_x) * k;
+        self.lean_ang += (tang - self.lean_ang) * k;
+
+        self.sparks.retain(|s| now.duration_since(s.born).as_secs_f32() < s.life);
+    }
+}
+
+struct Game {
+    pid: u32,
+    age: Duration,
+    loaded: bool,
+}
+
+pub struct LauncherApp {
+    art: Art,
+    mascot: MascotAnim,
+    tab: Tab,
+    log_view: LogView,
+    log_filter: String,
+    log_errors_only: bool,
+    cfg: LauncherConfig,
+    visual_key: Option<(usize, Option<[u8; 3]>, u8, u8)>,
+    ui_cfg: UiConfig,
+    ui_cfg_saved: UiConfig,
+    ui_cfg_dirty: bool,
+    ui_cfg_live_sync: bool,
+    ui_cfg_note: Msg,
+    ui_cfg_exists: bool,
+
+    builds: Vec<DllBuild>,
+    mc_version: Option<String>,
+    mc_checked: bool,
+    mc_pid: Option<u32>,
+    dll_loaded: bool,
+    /// Every running copy of the game.
+    games: Vec<Game>,
+    /// Copies the user unticked; the rest get the client on "Load".
+    skipped: HashSet<u32>,
+    last_poll: Instant,
+
+    game_log_lines: Vec<String>,
+    launcher_logs: Vec<String>,
+    auto_refresh_logs: bool,
+
+    busy: bool,
+    status_line: Msg,
+    status_err: bool,
+    status_ok: bool,
+    cancel_flag: Arc<AtomicBool>,
+    rx: mpsc::Receiver<WorkerMsg>,
+    tx: mpsc::Sender<WorkerMsg>,
+    did_auto_load: bool,
+}
+
+impl LauncherApp {
+    pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
+        crate::data_dir::prepare();
+        let cfg = LauncherConfig::load();
+        lang::set(cfg.language);
+        theme::install_fonts(&cc.egui_ctx);
+        let pal = Palette::from_settings(cfg.launcher_theme, cfg.custom_accent, cfg.launcher_corners, cfg.border_weight);
+        theme::apply_visuals(&cc.egui_ctx, &pal);
+
+        let (ui_cfg, ui_cfg_exists) = UiConfig::load();
+        let builds = scan_dll_builds(&cfg.scan_dirs, cfg.selected_dll.as_deref());
+
+        let mut app_cfg = cfg;
+        if app_cfg.selected_dll.is_none()
+            || !builds.iter().any(|b| Some(b.path.to_string_lossy().as_ref()) == app_cfg.selected_dll.as_deref())
+        {
+            if let Some(first) = builds.first() {
+                app_cfg.selected_dll = Some(first.path.to_string_lossy().into_owned());
+                app_cfg.save();
+            }
+        }
+
+        let (tx, rx) = mpsc::channel();
+        let tx_ver = tx.clone();
+        thread::spawn(move || {
+            let ver = win::detect_installed_mc_version();
+            let _ = tx_ver.send(WorkerMsg::McVersion(ver));
+        });
+
+        let mc_pid = win::find_minecraft_pid();
+        let dll_loaded = match (mc_pid, app_cfg.selected_dll.as_deref()) {
+            (Some(pid), Some(p)) => win::is_module_loaded(pid, PathBuf::from(p).as_path()),
+            _ => false,
+        };
+
+        let visual_key = Some((
+            app_cfg.launcher_theme,
+            app_cfg.custom_accent,
+            app_cfg.launcher_corners,
+            app_cfg.border_weight,
+        ));
+
+        let mut app = Self {
+            art: Art::load(&cc.egui_ctx, pal.accent_rgb),
+            mascot: MascotAnim::new(),
+            tab: Tab::Launch,
+            log_view: LogView::Game,
+            log_filter: String::new(),
+            log_errors_only: false,
+            cfg: app_cfg,
+            visual_key,
+            ui_cfg,
+            ui_cfg_saved: ui_cfg,
+            ui_cfg_dirty: false,
+            ui_cfg_live_sync: true,
+            ui_cfg_note: Msg::new(if ui_cfg_exists { "Synced with game" } else { "Defaults, not saved yet" }),
+            ui_cfg_exists,
+            builds,
+            mc_version: None,
+            mc_checked: false,
+            mc_pid,
+            dll_loaded,
+            games: Vec::new(),
+            skipped: HashSet::new(),
+            last_poll: Instant::now() - Duration::from_secs(5),
+            game_log_lines: Vec::new(),
+            launcher_logs: Vec::new(),
+            auto_refresh_logs: true,
+            busy: false,
+            status_line: Msg::new("Ready"),
+            status_err: false,
+            status_ok: false,
+            cancel_flag: Arc::new(AtomicBool::new(false)),
+            rx,
+            tx,
+            did_auto_load: false,
+        };
+        app.log_event("Launcher initialized");
+        app.reload_game_log();
+        app
+    }
+
+    fn palette(&self) -> Palette {
+        Palette::from_settings(
+            self.cfg.launcher_theme,
+            self.cfg.custom_accent,
+            self.cfg.launcher_corners,
+            self.cfg.border_weight,
+        )
+    }
+
+    fn selected_build(&self) -> Option<&DllBuild> {
+        let sel = self.cfg.selected_dll.as_deref()?;
+        self.builds.iter().find(|b| b.path.to_string_lossy().eq_ignore_ascii_case(sel))
+    }
+
+    fn log_event(&mut self, msg: impl Into<String>) {
+        let line = format!("[{}] {}", win::now_hms(), msg.into());
+        self.launcher_logs.push(line);
+        if self.launcher_logs.len() > 250 {
+            self.launcher_logs.remove(0);
+        }
+    }
+
+    fn data_dir() -> Option<PathBuf> {
+        crate::data_dir::path()
+    }
+
+    fn reload_game_log(&mut self) {
+        let Some(dir) = Self::data_dir() else { return };
+        let path = dir.join("logs.txt");
+        if let Ok(raw) = fs::read_to_string(path) {
+            let mut lines: Vec<String> = raw.lines().map(|s| s.to_owned()).collect();
+            if lines.len() > 400 {
+                lines.drain(0..lines.len() - 400);
+            }
+            self.game_log_lines = lines;
+        }
+    }
+
+    fn refresh_builds(&mut self) {
+        self.builds = scan_dll_builds(&self.cfg.scan_dirs, self.cfg.selected_dll.as_deref());
+        let valid = self
+            .cfg
+            .selected_dll
+            .as_deref()
+            .is_some_and(|s| self.builds.iter().any(|b| b.path.to_string_lossy().eq_ignore_ascii_case(s)));
+        if !valid {
+            self.cfg.selected_dll = self.builds.first().map(|b| b.path.to_string_lossy().into_owned());
+            self.cfg.save();
+        }
+        self.log_event(format!("Scanned {} DLL build(s)", self.builds.len()));
+    }
+
+    fn start_load_job(&mut self, launch_if_closed: bool) {
+        if self.busy {
+            return;
+        }
+        let Some(build) = self.selected_build().cloned() else {
+            self.status_line = Msg::new("No DLL selected");
+            self.status_err = true;
+            self.status_ok = false;
+            return;
+        };
+
+        self.busy = true;
+        self.status_err = false;
+        self.status_ok = false;
+        self.status_line = Msg::new("Preparing...");
+        self.cancel_flag.store(false, Ordering::Relaxed);
+
+        let cancel = self.cancel_flag.clone();
+        let tx = self.tx.clone();
+        let delay_ms = self.cfg.load_delay_ms;
+        let do_acl = self.cfg.grant_uwp_acl;
+        let dll_path = build.path;
+        let dll_name = build.name;
+
+        // With several games open, load into each ticked one; otherwise the only one (starting it if needed).
+        let targets: Vec<u32> = if self.games.len() > 1 { self.chosen() } else { Vec::new() };
+        if self.games.len() > 1 && targets.is_empty() {
+            self.busy = false;
+            self.status_line = Msg::new("Tick a game first");
+            self.status_err = true;
+            return;
+        }
+
+        thread::spawn(move || {
+            let send_log = |s: String| {
+                let _ = tx.send(WorkerMsg::Log(s));
+            };
+            let send_status = |s: Msg| {
+                let _ = tx.send(WorkerMsg::Status(s));
+            };
+
+            // The client downloads the old name's pictures when ours are missing, so put ours back first.
+            crate::data_dir::prepare();
+
+            if do_acl {
+                send_status(Msg::new("Checking UWP read access..."));
+                match win::grant_uwp_acl(&dll_path) {
+                    Ok(()) => send_log(format!("ACL verified for {dll_name}")),
+                    Err(e) => send_log(format!("ACL warning: {e}")),
+                }
+            }
+
+            let load_one = |wanted: Option<u32>| -> (bool, Msg, bool) {
+            let done = |ok: bool, msg: Msg, loaded: bool| (ok, msg, loaded);
+            let mut pid = wanted.or_else(win::find_minecraft_pid);
+            let just_launched = pid.is_none();
+
+            if pid.is_none() {
+                if !launch_if_closed {
+                    return done(false, Msg::new("Minecraft is not running"), false);
+                }
+                send_status(Msg::new("Launching Minecraft..."));
+                send_log("Opening minecraft://".to_owned());
+                if let Err(e) = win::launch_minecraft() {
+                    return done(false, Msg::raw(e), false);
+                }
+
+                let start = Instant::now();
+                while start.elapsed() < Duration::from_secs(35) {
+                    if cancel.load(Ordering::Relaxed) {
+                        return done(false, Msg::new("Cancelled"), false);
+                    }
+                    if let Some(found) = win::find_minecraft_pid() {
+                        pid = Some(found);
+                        send_log(format!("Detected Minecraft.Windows.exe (PID {found})"));
+                        break;
+                    }
+                    send_status(Msg::new("Waiting for Minecraft process..."));
+                    thread::sleep(Duration::from_millis(250));
+                }
+            }
+
+            let Some(target_pid) = pid else {
+                return done(false, Msg::new("Timed out waiting for Minecraft.Windows.exe"), false);
+            };
+
+            if win::is_module_loaded(target_pid, &dll_path) {
+                return done(true, Msg::with("{} is already loaded (PID {})", &[&dll_name, &target_pid]), true);
+            }
+
+            let wait = |total: Duration, label: &'static str, keep_going: &dyn Fn() -> bool| -> bool {
+                let start = Instant::now();
+                while start.elapsed() < total && keep_going() {
+                    if cancel.load(Ordering::Relaxed) {
+                        return false;
+                    }
+                    send_status(Msg::new(label));
+                    thread::sleep(Duration::from_millis(200));
+                }
+                !cancel.load(Ordering::Relaxed)
+            };
+
+            if just_launched {
+                let alive = wait(Duration::from_secs(90), "Waiting for Minecraft to open...", &|| {
+                    win::find_minecraft_pid().is_some() && !win::has_visible_window(target_pid)
+                });
+                if !alive || !wait(Duration::from_millis(delay_ms as u64), "Letting the game settle...", &|| true) {
+                    return done(false, Msg::new("Cancelled"), false);
+                }
+            }
+
+            const TRIES: u32 = 8;
+            for attempt in 1..=TRIES {
+                if !win::minecraft_instances().iter().any(|&(p, _)| p == target_pid) {
+                    return done(false, Msg::new("Minecraft closed before the client could start"), false);
+                }
+                send_status(Msg::with("Loading {}...", &[&dll_name]));
+                send_log(format!("Loading {} into PID {target_pid} (try {attempt})", dll_path.display()));
+                let before = std::time::SystemTime::now();
+                if let Err(e) = win::load_dll_into_process(target_pid, &dll_path) {
+                    return done(false, Msg::raw(e), false);
+                }
+                let state = std::cell::Cell::new(Start::Waiting);
+                let began = Instant::now();
+                let go = wait(Duration::from_secs(130), "In the game, starting up...", &|| {
+                    let mut now = client_start_state(before);
+                    if now == Start::Waiting && began.elapsed() > Duration::from_secs(1) && !win::is_module_loaded(target_pid, &dll_path) {
+                        now = Start::Quit;
+                    }
+                    state.set(now);
+                    now == Start::Waiting
+                });
+                if !go {
+                    return done(false, Msg::new("Cancelled"), win::is_module_loaded(target_pid, &dll_path));
+                }
+                match state.get() {
+                    Start::Running => return done(true, Msg::with("{} is running", &[&dll_name]), true),
+                    Start::Waiting => {
+                        return done(false, Msg::new("It's in the game but never finished starting. Check Logs"), true);
+                    }
+                    Start::Quit => {
+                        send_log("The client quit because the game wasn't ready yet".to_owned());
+                        if !wait(Duration::from_secs(4), "Game wasn't ready, trying again...", &|| true) {
+                            return done(false, Msg::new("Cancelled"), false);
+                        }
+                    }
+                }
+            }
+            done(false, Msg::with("The client quit {} times while starting. Check Logs", &[&TRIES]), false)
+            };
+
+            let (ok, msg, loaded) = if targets.is_empty() {
+                load_one(None)
+            } else {
+                let mut result = (true, Msg::new("Ready"), true);
+                for (n, &pid) in targets.iter().enumerate() {
+                    send_log(format!("Game {} of {} (PID {pid})", n + 1, targets.len()));
+                    let one = load_one(Some(pid));
+                    result = (one.0, one.1, one.2);
+                    if !one.0 {
+                        break;
+                    }
+                }
+                if result.0 && targets.len() > 1 {
+                    result.1 = Msg::with("{} is running in {} games", &[&dll_name, &targets.len()]);
+                }
+                result
+            };
+            let _ = tx.send(WorkerMsg::JobDone { ok, msg, loaded });
+        });
+    }
+
+    fn drain_worker(&mut self, ctx: &egui::Context) {
+        while let Ok(msg) = self.rx.try_recv() {
+            match msg {
+                WorkerMsg::Log(s) => self.log_event(s),
+                WorkerMsg::Status(s) => {
+                    self.status_line = s;
+                    self.status_err = false;
+                    self.status_ok = false;
+                }
+                WorkerMsg::McVersion(ver) => {
+                    if let Some(ref v) = ver {
+                        self.log_event(format!("Detected Minecraft UWP {v}"));
+                    } else {
+                        self.log_event("Could not detect Microsoft.MinecraftUWP version");
+                    }
+                    self.mc_version = ver;
+                    self.mc_checked = true;
+                }
+                WorkerMsg::JobDone { ok, msg, loaded } => {
+                    self.busy = false;
+                    self.dll_loaded = loaded;
+                    self.status_line = msg.clone();
+                    self.status_ok = ok;
+                    self.status_err = !ok;
+                    if ok && loaded {
+                        self.mascot.trigger_happy(2.4, 7, true, self.cfg.mascot_sparkles);
+                    } else if !ok && !msg.is("Cancelled") {
+                        self.mascot.trigger_shake();
+                    }
+                    self.log_event(msg.english());
+                    if ok && loaded && self.cfg.close_on_load {
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Running games that are ticked and do not have the client yet.
+    fn chosen(&self) -> Vec<u32> {
+        self.games.iter().filter(|g| !g.loaded && !self.skipped.contains(&g.pid)).map(|g| g.pid).collect()
+    }
+
+    /// One row per running game: tick it, or bring it to the front to see which it is.
+    fn render_games(&mut self, ui: &mut egui::Ui, pal: &Palette) {
+        let mut flip = None;
+        for (n, game) in self.games.iter().enumerate() {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                if game.loaded {
+                    pill(ui, pal, "loaded", pal.paper_light, pal.status_ok);
+                } else {
+                    let mut on = !self.skipped.contains(&game.pid);
+                    if theme::toggle(ui, pal, &mut on) {
+                        flip = Some(game.pid);
+                    }
+                }
+                let minutes = game.age.as_secs() / 60;
+                let opened = if minutes == 0 { t("just now").to_owned() } else { tf("{} min ago", &[&minutes]) };
+                ui.label(RichText::new(tf("Game {}  ·  opened {}", &[&(n + 1), &opened])).font(bold(14.0)).color(pal.ink));
+                if link(ui, pal, "Show").clicked() {
+                    win::show_window(game.pid);
+                }
+            });
+        }
+        if let Some(pid) = flip {
+            if !self.skipped.remove(&pid) {
+                self.skipped.insert(pid);
+            }
+        }
+    }
+
+    fn poll_runtime(&mut self) {
+        if self.last_poll.elapsed() < Duration::from_millis(900) {
+            return;
+        }
+        self.last_poll = Instant::now();
+        let before = self.games.len();
+        let prev_pid = self.mc_pid;
+        let path = self.selected_build().map(|b| b.path.clone());
+        self.games = win::minecraft_instances()
+            .into_iter()
+            .map(|(pid, age)| Game { pid, age, loaded: path.as_deref().is_some_and(|p| win::is_module_loaded(pid, p)) })
+            .collect();
+        let alive: HashSet<u32> = self.games.iter().map(|g| g.pid).collect();
+        self.skipped.retain(|p| alive.contains(p));
+        self.mc_pid = self.games.first().map(|g| g.pid);
+        if (prev_pid.is_none() && self.mc_pid.is_some()) || (before > 0 && self.games.len() > before) {
+            self.mascot.trigger_happy(0.75, 3, false, self.cfg.mascot_sparkles);
+        }
+        self.dll_loaded = !self.games.is_empty() && self.games.iter().all(|g| g.loaded);
+        if self.auto_refresh_logs {
+            self.reload_game_log();
+        }
+        if !self.did_auto_load && self.cfg.auto_load_on_launch && !self.busy && !self.dll_loaded {
+            if let Some(ver_ok) = self.selected_build().map(|b| b.compat_against(self.mc_version.as_deref())) {
+                if self.mc_version.is_some() && ver_ok == Compat::Match {
+                    self.did_auto_load = true;
+                    self.start_load_job(true);
+                }
+            }
+        }
+    }
+}
+
+/// One button per language, each written in itself. Returns a newly picked one.
+fn language_grid(ui: &mut egui::Ui, pal: &Palette, width: f32) -> Option<u8> {
+    let gap = 8.0;
+    let cell = Vec2::new((width - gap * 3.0) / 4.0, 36.0);
+    let mut picked = None;
+    egui::Grid::new("languages").spacing(Vec2::splat(gap)).show(ui, |ui| {
+        for (i, name) in lang::NAMES.iter().enumerate() {
+            let on = lang::current() as usize == i;
+            let (r, resp) = ui.allocate_exact_size(cell, Sense::click());
+            let fill = if on { pal.ink } else if resp.hovered() { pal.paper_deep } else { pal.paper_light };
+            card(ui.painter(), pal, r, fill);
+            let font = theme::fit(ui.painter(), name, bold(14.0), cell.x - 10.0);
+            ui.painter().text(r.center(), Align2::CENTER_CENTER, name, font, if on { pal.paper } else { pal.ink });
+            if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() && !on {
+                picked = Some(i as u8);
+            }
+            if i % 4 == 3 {
+                ui.end_row();
+            }
+        }
+    });
+    picked
+}
+
+const NAV_H: f32 = 60.0;
+const MARGIN: f32 = 40.0;
+
+/// "1.26.7101.0" -> "26.71", the way Minecraft itself shows it.
+fn short_version(v: &str) -> String {
+    let parts: Vec<&str> = v.split('.').collect();
+    match parts.as_slice() {
+        [_, major, minor, ..] => format!("{major}.{}", minor.get(..2).unwrap_or(minor)),
+        _ => v.to_owned(),
+    }
+}
+
+impl eframe::App for LauncherApp {
+    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.drain_worker(ctx);
+        self.poll_runtime();
+        #[cfg(feature = "shots")]
+        self.take_shots(ctx);
+
+        let pal = self.palette();
+        let key = Some((
+            self.cfg.launcher_theme,
+            self.cfg.custom_accent,
+            self.cfg.launcher_corners,
+            self.cfg.border_weight,
+        ));
+        if key != self.visual_key {
+            self.visual_key = key;
+            theme::apply_visuals(ctx, &pal);
+        }
+
+        let mascot_tab = !self.cfg.welcomed || matches!(self.tab, Tab::Launch | Tab::Credits);
+        let repaint_ms = if mascot_tab && self.cfg.mascot_animated {
+            if self.mascot.is_active(Instant::now()) { 16 } else { 33 }
+        } else if self.busy {
+            100
+        } else {
+            450
+        };
+        ctx.request_repaint_after(Duration::from_millis(repaint_ms));
+
+        egui::TopBottomPanel::top("nav")
+            .exact_height(NAV_H)
+            .show_separator_line(false)
+            .frame(egui::Frame::NONE.fill(pal.paper))
+            .show(ctx, |ui| self.render_nav(ui, ctx, &pal));
+
+        egui::CentralPanel::default().frame(egui::Frame::NONE.fill(pal.paper)).show(ctx, |ui| {
+            if !self.cfg.welcomed {
+                self.render_welcome(ui, &pal);
+                return;
+            }
+            if self.tab == Tab::Launch {
+                self.render_launch_tab(ui, &pal);
+                return;
+            }
+            if self.tab == Tab::Credits {
+                self.render_credits_tab(ui, &pal);
+                return;
+            }
+            let area = ui.max_rect();
+            let inner = Rect::from_min_max(area.min + Vec2::new(MARGIN, 10.0), area.max - Vec2::new(MARGIN, 24.0));
+            let mut page = ui.new_child(UiBuilder::new().max_rect(inner));
+            match self.tab {
+                Tab::Builds => self.render_builds_tab(&mut page, &pal),
+                Tab::Theme => self.render_theme_tab(&mut page, &pal),
+                Tab::Logs => self.render_logs_tab(&mut page, &pal),
+                _ => self.render_settings_tab(&mut page, &pal),
+            }
+        });
+
+        let screen = ctx.screen_rect();
+        let top = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::new("frame")));
+        top.rect_stroke(screen, CornerRadius::ZERO, Stroke::new((pal.line + 0.5).max(2.0), pal.ink), StrokeKind::Inside);
+        self.resize_corner(ctx, screen);
+    }
+}
+
+impl LauncherApp {
+    fn resize_corner(&self, ctx: &egui::Context, screen: Rect) {
+        egui::Area::new(egui::Id::new("resize"))
+            .fixed_pos(screen.max - Vec2::splat(18.0))
+            .order(egui::Order::Foreground)
+            .show(ctx, |ui| {
+                let (_, r) = ui.allocate_exact_size(Vec2::splat(18.0), Sense::drag());
+                if r.hovered() {
+                    ctx.set_cursor_icon(egui::CursorIcon::ResizeNwSe);
+                }
+                if r.drag_started() {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::BeginResize(egui::ResizeDirection::SouthEast));
+                }
+            });
+    }
+
+    fn render_nav(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, pal: &Palette) {
+        let full = ui.max_rect();
+        if ui.interact(full, ui.id().with("drag"), Sense::click_and_drag()).drag_started() {
+            ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
+        }
+
+        let mut x = full.left() + MARGIN - 12.0;
+        let cy = full.center().y + 2.0;
+        for (tab, name) in [
+            (Tab::Launch, "Play"),
+            (Tab::Builds, "Builds"),
+            (Tab::Theme, "Menu style"),
+            (Tab::Logs, "Logs"),
+            (Tab::Settings, "Settings"),
+            (Tab::Credits, "Credits"),
+        ] {
+            if !self.cfg.welcomed {
+                break; // nothing to switch between until the welcome screen is closed
+            }
+            let on = self.tab == tab;
+            let word = t(name);
+            let w = ui.painter().layout_no_wrap(word.to_owned(), bold(14.5), pal.ink).size().x + 24.0;
+            let r = Rect::from_min_size(Pos2::new(x, cy - 16.0), Vec2::new(w, 32.0));
+            let resp = ui.interact(r, ui.id().with(name), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+            let cr = pal.cr(16.0);
+            if on {
+                ui.painter().rect_filled(r, cr, pal.ink);
+            } else if resp.hovered() {
+                ui.painter().rect_filled(r, cr, pal.paper_deep);
+            }
+            ui.painter().text(r.center(), Align2::CENTER_CENTER, word, bold(14.5), if on { pal.paper } else { pal.ink });
+            if resp.clicked() {
+                self.tab = tab;
+            }
+            x += w + 4.0;
+        }
+
+        for (i, id) in ["close", "minimize"].into_iter().enumerate() {
+            let c = Pos2::new(full.right() - 32.0 - 40.0 * i as f32, cy);
+            let resp = ui.interact(Rect::from_center_size(c, Vec2::splat(34.0)), ui.id().with(id), Sense::click());
+            let hot = resp.hovered();
+            if hot {
+                ui.painter().circle_filled(c, 16.5, if id == "close" { pal.accent } else { pal.paper_deep });
+            }
+            let s = Stroke::new(2.3_f32, if hot && id == "close" { pal.accent_fg } else { pal.ink });
+            let d = 5.0;
+            if id == "close" {
+                ui.painter().line_segment([c - Vec2::splat(d), c + Vec2::splat(d)], s);
+                ui.painter().line_segment([c + Vec2::new(-d, d), c + Vec2::new(d, -d)], s);
+            } else {
+                ui.painter().line_segment([c - Vec2::new(6.0, 0.0), c + Vec2::new(6.0, 0.0)], s);
+            }
+            if resp.clicked() {
+                ctx.send_viewport_cmd(if id == "close" {
+                    egui::ViewportCommand::Close
+                } else {
+                    egui::ViewportCommand::Minimized(true)
+                });
+            }
+        }
+    }
+
+    fn compat_text(&self, b: &DllBuild, pal: &Palette) -> (String, Color32) {
+        if !b.pe_valid {
+            return (t("This file is damaged or isn't a client").to_owned(), pal.status_err);
+        }
+        let mine = self.mc_version.as_deref().map(short_version);
+        match (b.compat_against(self.mc_version.as_deref()), mine) {
+            (Compat::Match, Some(v)) => (tf("Made for your Minecraft, {}", &[&v]), pal.status_ok),
+            (Compat::Mismatch(made), Some(v)) => (tf("Made for {}, but you have {}", &[&made, &v]), pal.status_warn),
+            (Compat::Base, _) => (t("Original file, not patched for your Minecraft").to_owned(), pal.status_warn),
+            _ if !self.mc_checked => (t("Checking your Minecraft version...").to_owned(), pal.ink_soft),
+            (_, None) => (t("Minecraft doesn't seem to be installed").to_owned(), pal.status_warn),
+            _ => (t("Can't tell which Minecraft this is for").to_owned(), pal.ink_soft),
+        }
+    }
+
+    fn pick_dll(&mut self) {
+        let Some(p) = rfd::FileDialog::new().add_filter("DLL", &["dll"]).pick_file() else { return };
+        let clean = strip_verbatim(p);
+        if let Some(parent) = clean.parent() {
+            let ps = parent.to_string_lossy().into_owned();
+            if !self.cfg.scan_dirs.iter().any(|d| d.eq_ignore_ascii_case(&ps)) {
+                self.cfg.scan_dirs.push(ps);
+            }
+        }
+        self.cfg.selected_dll = Some(clean.to_string_lossy().into_owned());
+        self.cfg.save();
+        self.refresh_builds();
+    }
+
+    /// Renders our animated Yorune mascot on the right side of Play (sweater) and Credits (Minecraft hoodie).
+    fn render_mascot(&mut self, ui: &mut egui::Ui, area: Rect, col_right: f32, pal: &Palette, credits_mc: bool) {
+        let ctx = ui.ctx().clone();
+        let now = Instant::now();
+        let dt = ctx.input(|i| i.predicted_dt).clamp(0.001, 0.05);
+        let animate = self.cfg.mascot_animated;
+
+        if self.cfg.show_halftone {
+            theme::halftone(
+                &ui.painter().with_clip_rect(area),
+                Rect::from_min_max(Pos2::new(area.left() + area.width() * 0.40, area.top()), area.max),
+                pal,
+                self.cfg.halftone_strength,
+            );
+        }
+
+        let h = (area.height() * 0.97).min(area.width() * 0.56);
+        let set_aspect = self.art.play_mascot.hood.aspect_ratio();
+        let w = h * set_aspect;
+        let spot = Rect::from_min_size(Pos2::new(area.right() - w - 8.0, area.bottom() - h), Vec2::new(w, h));
+        theme::mascot_dark_backdrop(&ui.painter().with_clip_rect(area), area, pal, spot);
+
+        let hit_left = (col_right + 8.0).max(spot.left() + w * 0.14);
+        let hit_rect = Rect::from_min_max(
+            Pos2::new(hit_left.min(spot.right() - 10.0), spot.top() + h * 0.06),
+            spot.max,
+        );
+        let her_resp = ui
+            .interact(hit_rect, egui::Id::new("mascot_pet").with(credits_mc), Sense::click())
+            .on_hover_cursor(egui::CursorIcon::PointingHand);
+        let over_her = her_resp.hovered();
+        if her_resp.clicked() && animate {
+            self.mascot.trigger_happy(1.25, 5, false, self.cfg.mascot_sparkles);
+        }
+
+        let pointer_norm = if animate && self.cfg.mascot_cursor_lean {
+            ctx.input(|i| i.pointer.hover_pos()).filter(|p| area.contains(*p)).map(|p| {
+                let rel = (p - spot.center()) / (area.size() * 0.5);
+                Vec2::new(rel.x.clamp(-1.0, 1.0), rel.y.clamp(-1.0, 1.0))
+            })
+        } else {
+            None
+        };
+
+        let launch_btn_hovered =
+            self.tab == Tab::Launch && ctx.memory(|m| m.data.get_temp::<bool>(egui::Id::new("over_launch"))).unwrap_or(false);
+        if animate && ((over_her && !self.mascot.was_hovering) || (launch_btn_hovered && !self.mascot.was_over_launch)) {
+            self.mascot.trigger_perk();
+        }
+        self.mascot.was_hovering = over_her;
+        self.mascot.was_over_launch = launch_btn_hovered;
+        self.mascot.tick(now, dt, pointer_norm, animate);
+
+        let wave = credits_mc || self.dll_loaded || over_her || self.busy || launch_btn_hovered || !self.cfg.welcomed;
+        let happy = animate && self.mascot.is_happy(now);
+        let blinking = animate && self.mascot.is_blinking(now);
+
+        let mut lift = 0.0;
+        let mut sy = 1.0;
+        let mut sx = 1.0;
+        let mut rx = 0.0;
+        let mut ang = 0.0;
+
+        if animate {
+            let elapsed = now.duration_since(self.mascot.start).as_secs_f32();
+            let breath_rate = if self.busy { 2.8 } else { 1.65 };
+            let breath = (elapsed * breath_rate).sin();
+            lift += breath * if self.busy { 3.5 } else { 2.2 };
+            sy *= 1.0 + breath * 0.0055;
+
+            if let Some(t) = self.mascot.hover_pop_at {
+                let e = now.duration_since(t).as_secs_f32();
+                if e < 0.34 {
+                    let p = (e / 0.34 * std::f32::consts::PI).sin();
+                    lift += p * 9.0;
+                    sy *= 1.0 + p * 0.018;
+                    sx *= 1.0 - p * 0.008;
+                    ang += p * 0.018;
+                }
+            }
+            if let Some(t) = self.mascot.click_at {
+                let e = now.duration_since(t).as_secs_f32();
+                if e < 0.42 {
+                    let p = (e / 0.42).clamp(0.0, 1.0);
+                    let hop = (p * std::f32::consts::PI).sin() * (-p * 2.1).exp() * 2.0;
+                    let squash = (p * std::f32::consts::TAU).sin() * (1.0 - p) * 0.04;
+                    lift += hop * 11.0;
+                    sy *= 1.0 + squash;
+                    sx *= 1.0 - squash * 0.8;
+                    ang += (p * std::f32::consts::PI * 2.0).sin() * (1.0 - p) * 0.025;
+                }
+            }
+            if let Some(t) = self.mascot.shake_at {
+                let e = now.duration_since(t).as_secs_f32();
+                if e < 0.52 {
+                    let decay = (1.0 - e / 0.52).powi(2);
+                    let osc = (e * 34.0).sin();
+                    rx += osc * 9.5 * decay;
+                    ang += osc * 0.022 * decay;
+                }
+            }
+            let smile_bob = ctx.animate_bool_with_time(egui::Id::new("hop"), wave || happy, 0.22);
+            lift = (lift + smile_bob * 4.0).clamp(-4.0, 16.0);
+            ang = (self.mascot.lean_ang + ang).clamp(-0.042, 0.042);
+        }
+
+        let scaled_w = w * sx;
+        let scaled_h = h * sy;
+        let extra_bottom = 18.0 + (scaled_w * 0.5 * ang.abs().sin());
+        let bottom_y = area.bottom() + extra_bottom - lift;
+        let cx = spot.center().x + self.mascot.lean_x + rx;
+        let her = Rect::from_min_max(
+            Pos2::new(cx - scaled_w * 0.5, bottom_y - scaled_h),
+            Pos2::new(cx + scaled_w * 0.5, bottom_y),
+        );
+
+        let set = self.art.ensure_mascot_color(&ctx, credits_mc, pal.accent_rgb);
+        let tex = if happy {
+            &set.happy
+        } else if blinking {
+            if wave { &set.wave_blink } else { &set.blink }
+        } else if wave {
+            &set.wave
+        } else {
+            &set.hood
+        };
+
+        let mp = ui.painter().with_clip_rect(area);
+        theme::image_tilted(&mp, tex, her, ang);
+
+        if animate && self.cfg.mascot_sparkles {
+            let outline = if pal.is_dark { Color32::from_rgb(0x15, 0x12, 0x0F) } else { pal.ink };
+            for sp in &self.mascot.sparks {
+                let age = now.duration_since(sp.born).as_secs_f32();
+                let t = (age / sp.life).clamp(0.0, 1.0);
+                let env = if t < 0.2 { t / 0.2 } else { (1.0 - t) / 0.8 };
+                let px = her.left() + (sp.x + sp.vx * age) * her.width();
+                let py = her.top() + (sp.y + sp.vy * age) * her.height();
+                let col = if sp.accent { pal.accent } else { pal.paper_light };
+                theme::sparkle(&mp, Pos2::new(px, py), sp.size * env, sp.rot + sp.spin * age, col, outline);
+            }
+        }
+    }
+
+    fn set_language(&mut self, ctx: &egui::Context, language: u8) {
+        self.cfg.language = language;
+        self.cfg.save();
+        lang::set(language);
+        theme::install_fonts(ctx);
+        // The game's menu re-reads its settings file while it runs, so change that too.
+        let (mut game, _) = UiConfig::load();
+        game.language = language;
+        match game.save() {
+            Ok(_) => self.ui_cfg_exists = true,
+            Err(e) => self.log_event(e),
+        }
+        self.ui_cfg.language = language;
+        self.ui_cfg_saved.language = language;
+        self.refresh_builds(); // their "3m ago" labels are written when they are scanned
+    }
+
+    fn render_welcome(&mut self, ui: &mut egui::Ui, pal: &Palette) {
+        let area = ui.max_rect();
+        let ctx = ui.ctx().clone();
+        let col_w = (area.width() * 0.45).clamp(400.0, 480.0);
+        let col = Rect::from_min_max(
+            area.min + Vec2::new(MARGIN, 4.0),
+            Pos2::new(area.left() + MARGIN + col_w, area.bottom() - 10.0),
+        );
+        self.render_mascot(ui, area, col.right(), pal, false);
+
+        let mut ui = ui.new_child(UiBuilder::new().max_rect(col));
+        let ui = &mut ui;
+        let wm_w = col_w * 0.6;
+        let (wm, _) = ui.allocate_exact_size(Vec2::new(wm_w, wm_w / self.art.wordmark.aspect_ratio()), Sense::hover());
+        theme::image_tinted(ui.painter(), &self.art.wordmark, wm, pal.ink);
+        ui.add_space(6.0);
+        heading(ui, pal, "Welcome!");
+        section_label(ui, pal, "Pick your language");
+        if let Some(language) = language_grid(ui, pal, col_w) {
+            self.set_language(&ctx, language);
+        }
+        ui.add_space(10.0);
+
+        for (n, (title, note)) in [
+            ("Press Launch to open Minecraft", "Yorune loads into the game by itself."),
+            ("Open the menu in game", "Press Insert to open or close it."),
+            ("Make it yours", "Colours and layout are under Menu style."),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let (r, _) = ui.allocate_exact_size(Vec2::new(col_w, 40.0), Sense::hover());
+            let dot = Pos2::new(r.left() + 16.0, r.center().y);
+            ui.painter().circle(dot, 14.0, pal.accent, Stroke::new(pal.line, pal.ink));
+            ui.painter().text(dot, Align2::CENTER_CENTER, n + 1, black(14.0), pal.accent_fg);
+            for (text, y, font, colour) in [(t(title), 2.0, bold(14.5), pal.ink), (t(note), 21.0, body(13.0), pal.ink_soft)] {
+                let font = theme::fit(ui.painter(), text, font, col_w - 44.0);
+                ui.painter().text(r.left_top() + Vec2::new(42.0, y), Align2::LEFT_TOP, text, font, colour);
+            }
+        }
+        ui.add_space(10.0);
+
+        if big_button(ui, pal, "Get started", Vec2::new(col_w, 64.0), true).clicked() {
+            self.cfg.welcomed = true;
+            self.cfg.save();
+            self.tab = Tab::Launch;
+        }
+    }
+
+    fn render_launch_tab(&mut self, ui: &mut egui::Ui, pal: &Palette) {
+        let area = ui.max_rect();
+        let ctx = ui.ctx().clone();
+        let col_w = (area.width() * 0.43).clamp(390.0, 470.0);
+        let col = Rect::from_min_max(
+            area.min + Vec2::new(MARGIN, 30.0),
+            Pos2::new(area.left() + MARGIN + col_w, area.bottom() - 20.0),
+        );
+
+        self.render_mascot(ui, area, col.right(), pal, false);
+
+        let mut ui = ui.new_child(UiBuilder::new().max_rect(col));
+        let ui = &mut ui;
+
+        let (wm, _) = ui.allocate_exact_size(Vec2::new(col_w, col_w / self.art.wordmark.aspect_ratio()), Sense::hover());
+        theme::image_tinted(ui.painter(), &self.art.wordmark, wm, pal.ink);
+        ui.add_space(18.0);
+
+        let game = self.mc_version.as_deref().map(|v| format!("Minecraft {}", short_version(v))).unwrap_or("Minecraft".into());
+        let several = self.games.len() > 1;
+        let state = if self.busy {
+            t("Getting ready").to_owned()
+        } else if several {
+            let loaded = self.games.iter().filter(|g| g.loaded).count();
+            tf("{} games open, Yorune in {}", &[&self.games.len(), &loaded])
+        } else if self.dll_loaded {
+            t("Yorune is running").to_owned()
+        } else if self.mc_pid.is_some() {
+            tf("{} is open", &[&game])
+        } else {
+            tf("{} is closed", &[&game])
+        };
+        ui.label(RichText::new(state).font(black(22.0)).color(pal.ink));
+        ui.add_space(4.0);
+
+        if several {
+            self.render_games(ui, pal);
+        } else {
+        // Quick detail badges summarizing live client, theme and runtime state.
+        let look_name = match self.ui_cfg.panel_look {
+            0 => "Minecraft",
+            1 => "Modern",
+            _ => "Yorune",
+        };
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = Vec2::new(6.0, 4.0);
+            if let Some(pid) = self.mc_pid {
+                pill(ui, pal, &format!("PID {pid}"), pal.paper_light, pal.status_ok);
+            }
+            pill(ui, pal, &tf("Menu: {}", &[&t(look_name)]), pal.paper_light, pal.ink);
+            pill(ui, pal, &tf("{} cols", &[&self.ui_cfg.columns]), pal.paper_light, pal.ink);
+            if self.ui_cfg.fav_count > 0 {
+                pill(ui, pal, &tf("{} favs", &[&self.ui_cfg.fav_count]), pal.accent, pal.accent_fg);
+            }
+        });
+        }
+        ui.add_space(6.0);
+
+        // Chosen build
+        let (r, _) = ui.allocate_exact_size(Vec2::new(col_w, 74.0), Sense::hover());
+        card(ui.painter(), pal, r, pal.paper_light);
+        let build = self.selected_build().cloned();
+        let mut row = ui.new_child(UiBuilder::new().max_rect(r.shrink2(Vec2::new(18.0, 12.0))));
+        {
+            row.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if link(ui, pal, if build.is_some() { "Change" } else { "Find one" }).clicked() {
+                    self.tab = Tab::Builds;
+                }
+                ui.add_space(6.0);
+                ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
+                    ui.spacing_mut().item_spacing.y = 3.0;
+                    let (title, note, c) = match &build {
+                        Some(b) => {
+                            let (t, c) = self.compat_text(b, pal);
+                            (b.name.clone(), t, c)
+                        }
+                        None => (t("No build chosen").to_owned(), t("Pick a Yorune .dll to start").to_owned(), pal.status_warn),
+                    };
+                    ui.add(Label::new(RichText::new(title).font(bold(16.0)).color(pal.ink)).truncate());
+                    ui.add(Label::new(RichText::new(note).font(body(13.5)).color(c)).truncate());
+                });
+            });
+        }
+        ui.add_space(8.0);
+
+        let size = Vec2::new(col_w, 69.0);
+        let mut over_launch = false;
+        if self.busy {
+            let r = big_button(ui, pal, "Cancel", size, true);
+            if r.clicked() {
+                self.cancel_flag.store(true, Ordering::Relaxed);
+                self.status_line = Msg::new("Cancelling...");
+            }
+        } else if build.is_none() {
+            let r = big_button(ui, pal, "Choose a DLL", size, true);
+            over_launch = r.hovered();
+            if r.clicked() {
+                self.pick_dll();
+            }
+        } else if self.dll_loaded {
+            big_button(ui, pal, "Loaded", size, false);
+        } else {
+            let count = self.chosen().len();
+            let label = match (several, self.mc_pid.is_some()) {
+                (true, _) if count == 0 => "Tick a game".to_owned(),
+                (true, _) if count == 1 => "Load into 1 game".to_owned(),
+                (true, _) => tf("Load into {} games", &[&count]),
+                (false, true) => "Load into game".to_owned(),
+                (false, false) => "Launch".to_owned(),
+            };
+            let r = big_button(ui, pal, &label, size, !several || count > 0);
+            over_launch = r.hovered();
+            if r.clicked() {
+                self.start_load_job(true);
+            }
+        }
+        ctx.memory_mut(|m| m.data.insert_temp(egui::Id::new("over_launch"), over_launch));
+        ui.add_space(4.0);
+
+        ui.horizontal(|ui| {
+            if self.mc_pid.is_some() && !self.busy && link(ui, pal, "Open another Minecraft").clicked() {
+                match win::launch_extra_minecraft() {
+                    Ok(()) => self.log_event("Started another Minecraft"),
+                    Err(e) => {
+                        self.status_line = Msg::raw(e.clone());
+                        self.status_err = true;
+                        self.status_ok = false;
+                        self.log_event(e);
+                    }
+                }
+            }
+            if self.mc_pid.is_none() && !self.busy {
+                if link(ui, pal, "Open Minecraft without Yorune").clicked() {
+                    match win::launch_minecraft() {
+                        Ok(()) => self.log_event("Opened minecraft://"),
+                        Err(e) => {
+                            self.status_line = Msg::raw(e.clone());
+                            self.status_err = true;
+                            self.status_ok = false;
+                            self.log_event(e);
+                        }
+                    }
+                }
+            }
+        });
+        if !self.status_line.is("Ready") {
+            let col = if self.status_err {
+                pal.status_err
+            } else if self.status_ok {
+                pal.status_ok
+            } else {
+                pal.ink
+            };
+            ui.label(RichText::new(self.status_line.shown()).font(bold(14.0)).color(col));
+        }
+    }
+
+    fn render_builds_tab(&mut self, ui: &mut egui::Ui, pal: &Palette) {
+        ui.horizontal(|ui| {
+            heading(ui, pal, "Builds");
+            ui.add_space(8.0);
+            pill(ui, pal, &tf("{} found", &[&self.builds.len()]), pal.paper_light, pal.ink);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if button(ui, pal, "Refresh", true).clicked() {
+                    self.refresh_builds();
+                }
+                if button(ui, pal, "Add folder", true).clicked() {
+                    if let Some(dir) = rfd::FileDialog::new().pick_folder() {
+                        let s = strip_verbatim(dir).to_string_lossy().into_owned();
+                        if !self.cfg.scan_dirs.iter().any(|d| d.eq_ignore_ascii_case(&s)) {
+                            self.cfg.scan_dirs.push(s);
+                            self.cfg.save();
+                        }
+                        self.refresh_builds();
+                    }
+                }
+                if button(ui, pal, "Add DLL", true).clicked() {
+                    self.pick_dll();
+                }
+            });
+        });
+        ui.add_space(8.0);
+
+        let mut pick: Option<String> = None;
+        let mut reveal: Option<PathBuf> = None;
+        let mut remove_dir: Option<usize> = None;
+        let selected = self.cfg.selected_dll.clone().unwrap_or_default();
+        let list_h = (ui.available_height() - 88.0).max(160.0);
+
+        ScrollArea::vertical().id_salt("builds").max_height(list_h).auto_shrink([false, false]).show(ui, |ui| {
+            if self.builds.is_empty() {
+                ui.add_space(36.0);
+                label(ui, pal, "No builds here yet. Add a DLL, or a folder that has one.");
+            }
+            for b in &self.builds {
+                let path = b.path.to_string_lossy().into_owned();
+                let on = path.eq_ignore_ascii_case(&selected);
+                let (r, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width() - 6.0, 68.0), Sense::click());
+                let fill = if on { pal.accent } else if resp.hovered() { pal.paper_deep } else { pal.paper_light };
+                let fg = if on { pal.accent_fg } else { pal.ink };
+                card(ui.painter(), pal, r, fill);
+
+                let dot = Pos2::new(r.left() + 26.0, r.center().y);
+                ui.painter().circle(dot, 9.0, pal.paper_light, Stroke::new(2.0_f32, pal.ink));
+                if on {
+                    ui.painter().circle_filled(dot, 4.5, pal.ink);
+                }
+                let (note, c) = self.compat_text(b, pal);
+                let mut row = ui.new_child(UiBuilder::new().max_rect(Rect::from_min_max(
+                    Pos2::new(r.left() + 48.0, r.top() + 10.0),
+                    Pos2::new(r.right() - 16.0, r.bottom() - 8.0),
+                )));
+                {
+                    row.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if link(ui, pal, "Show file").clicked() {
+                            reveal = Some(b.path.clone());
+                        }
+                        ui.add_space(8.0);
+                        let meta = format!("{}, {}", b.size_label(), b.modified_label);
+                        ui.label(RichText::new(meta).font(body(13.0)).color(if on { fg } else { pal.ink_soft }));
+                        ui.add_space(8.0);
+                        pill(
+                            ui,
+                            pal,
+                            if b.pe_valid { "PE OK" } else { "BAD PE" },
+                            if on { pal.paper_light } else { pal.paper_deep },
+                            if b.pe_valid { pal.ink } else { pal.status_err },
+                        );
+                        ui.add_space(8.0);
+                        ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
+                            ui.spacing_mut().item_spacing.y = 2.0;
+                            ui.add(Label::new(RichText::new(&b.name).font(bold(15.5)).color(fg)).truncate());
+                            ui.add(Label::new(RichText::new(note).font(body(13.5)).color(if on { fg } else { c })).truncate());
+                        });
+                    });
+                }
+                if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                    pick = Some(path);
+                }
+            }
+        });
+
+        ui.add_space(6.0);
+        section_label(ui, pal, "WATCHED FOLDERS");
+        ui.add_space(2.0);
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = Vec2::new(6.0, 4.0);
+            for (i, d) in self.cfg.scan_dirs.iter().enumerate() {
+                let short = PathBuf::from(d)
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| d.clone());
+                let g = ui.painter().layout_no_wrap(format!("{short}  x"), body(12.5), pal.ink);
+                let (r, resp) = ui.allocate_exact_size(Vec2::new(g.size().x + 16.0, 24.0), Sense::click());
+                ui.painter().rect(
+                    r,
+                    pal.cr(8.0),
+                    if resp.hovered() { pal.paper_deep } else { pal.paper_light },
+                    Stroke::new(1.3_f32, pal.ink),
+                    StrokeKind::Inside,
+                );
+                ui.painter().text(r.center(), Align2::CENTER_CENTER, format!("{short}  x"), body(12.5), pal.ink);
+                if resp.on_hover_text(d).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() && self.cfg.scan_dirs.len() > 1 {
+                    remove_dir = Some(i);
+                }
+            }
+        });
+
+        if let Some(i) = remove_dir {
+            self.cfg.scan_dirs.remove(i);
+            self.cfg.save();
+            self.refresh_builds();
+        }
+        if let Some(p) = reveal {
+            win::reveal_in_explorer(&p);
+        }
+        if let Some(sel) = pick {
+            self.cfg.selected_dll = Some(sel.clone());
+            self.cfg.save();
+            self.log_event(format!("Selected build: {sel}"));
+            self.last_poll = Instant::now() - Duration::from_secs(5);
+            self.poll_runtime();
+        }
+    }
+
+    fn render_theme_tab(&mut self, ui: &mut egui::Ui, pal: &Palette) {
+        ui.horizontal(|ui| {
+            heading(ui, pal, "Menu style");
+            ui.add_space(6.0);
+            pill(ui, pal, "In-game menu", pal.paper_light, pal.ink_soft);
+            if self.ui_cfg.ui_style == 0 {
+                pill(ui, pal, "Classic ignores theme", pal.status_warn, Color32::WHITE);
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let save_resp = if self.ui_cfg_dirty {
+                    theme::accent_button(ui, pal, "Save to game", true)
+                } else {
+                    button(ui, pal, "Save to game", true)
+                };
+                if save_resp.clicked() {
+                    self.ui_cfg.keep_game_language();
+                    match self.ui_cfg.save() {
+                        Ok(p) => {
+                            self.ui_cfg_saved = self.ui_cfg;
+                            self.ui_cfg_dirty = false;
+                            self.ui_cfg_exists = true;
+                            self.ui_cfg_note = Msg::with("Saved at {}", &[&win::now_hms()]);
+                            self.log_event(format!("Saved UI config to {}", p.display()));
+                        }
+                        Err(e) => {
+                            self.ui_cfg_note = Msg::raw(e.clone());
+                            self.log_event(e);
+                        }
+                    }
+                }
+                if button(ui, pal, "Undo", self.ui_cfg_dirty || self.ui_cfg.checksum != self.ui_cfg_saved.checksum).clicked() {
+                    self.ui_cfg = self.ui_cfg_saved;
+                    self.ui_cfg_dirty = false;
+                    if self.ui_cfg_live_sync {
+                        self.ui_cfg.keep_game_language();
+                        let _ = self.ui_cfg.save();
+                        self.ui_cfg_note = Msg::with("Reverted at {}", &[&win::now_hms()]);
+                    } else {
+                        self.ui_cfg_note = Msg::new("Back to saved style");
+                    }
+                }
+                if button(ui, pal, "Defaults", true).clicked() {
+                    let prev_favs = self.ui_cfg.favs;
+                    let prev_fc = self.ui_cfg.fav_count;
+                    self.ui_cfg = UiConfig { favs: prev_favs, fav_count: prev_fc, ..UiConfig::default() };
+                    self.ui_cfg_dirty = true;
+                    if self.ui_cfg_live_sync {
+                        self.ui_cfg.keep_game_language();
+                        if let Ok(_) = self.ui_cfg.save() {
+                            self.ui_cfg_dirty = false;
+                            self.ui_cfg_exists = true;
+                            self.ui_cfg_note = Msg::with("Reset & synced {}", &[&win::now_hms()]);
+                        }
+                    } else {
+                        self.ui_cfg_note = Msg::new("Defaults, click Save to apply");
+                    }
+                }
+                ui.add_space(4.0);
+                toggle(ui, pal, &mut self.ui_cfg_live_sync);
+                label(ui, pal, "Live");
+            });
+        });
+        ui.horizontal(|ui| {
+            let c = if self.ui_cfg_dirty { pal.status_warn } else { pal.ink_soft };
+            ui.label(
+                RichText::new(t("Edits the in-game ClickGUI & main-menu panel (launcher colors are in Settings)."))
+                    .font(body(12.5))
+                    .color(pal.ink_soft),
+            );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.add(Label::new(RichText::new(self.ui_cfg_note.shown()).font(bold(12.5)).color(c)).truncate());
+            });
+        });
+        ui.add_space(4.0);
+
+        let area = ui.available_rect_before_wrap();
+        let left_w = area.width() * 0.51;
+        let left = Rect::from_min_size(area.min, Vec2::new(left_w, area.height()));
+        let right = Rect::from_min_max(Pos2::new(left.right() + 24.0, area.top()), area.max);
+        let mut changed = false;
+
+        // Left: live menu preview + presets + extra color swatches + summary details
+        let mut l = ui.new_child(UiBuilder::new().max_rect(left));
+        let preview_h = (area.height() - 188.0).max(175.0);
+        let (pr, _) = l.allocate_exact_size(Vec2::new(left_w, preview_h), Sense::hover());
+        card(l.painter(), pal, pr, pal.paper_deep);
+        self.paint_menu_preview(l.painter(), pr.shrink(18.0), pal);
+
+        l.add_space(6.0);
+        section_label(&mut l, pal, "PRESETS");
+        let gap = 6.0;
+        let pw = (left_w - gap * 3.0) / 4.0;
+        egui::Grid::new("presets").spacing(Vec2::splat(gap)).show(&mut l, |ui| {
+            for (i, preset) in PRESETS.iter().enumerate() {
+                let on = self.ui_cfg.preset_id as usize == i && self.ui_cfg.accent_rgb == preset.acc;
+                let (r, resp) = ui.allocate_exact_size(Vec2::new(pw, 34.0), Sense::click());
+                let fill = if on { pal.ink } else if resp.hovered() { pal.paper_deep } else { pal.paper_light };
+                card(ui.painter(), pal, r, fill);
+                let c = Pos2::new(r.left() + 16.0, r.center().y);
+                let [ar, ag, ab] = preset.acc;
+                ui.painter().circle(c, 6.5, Color32::from_rgb(ar, ag, ab), Stroke::new(1.8_f32, if on { pal.paper } else { pal.ink }));
+                let name = if preset.name == "ClassicMC" { "Classic" } else { preset.name };
+                ui.painter().text(
+                    Pos2::new(c.x + 12.0, c.y),
+                    Align2::LEFT_CENTER,
+                    name,
+                    bold(12.0),
+                    if on { pal.paper } else { pal.ink },
+                );
+                if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                    self.ui_cfg.apply_preset(i);
+                    changed = true;
+                }
+                if i % 4 == 3 {
+                    ui.end_row();
+                }
+            }
+        });
+
+        l.add_space(4.0);
+        section_label(&mut l, pal, "EXTRA PALETTES");
+        l.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = Vec2::new(6.0, 4.0);
+            for (i, sw) in EXTRA_SWATCHES.iter().enumerate() {
+                let on = self.ui_cfg.accent_rgb == sw.acc;
+                let (r, resp) = ui.allocate_exact_size(Vec2::new((left_w - 7.0 * 6.0) / 8.0, 26.0), Sense::click());
+                let col = Color32::from_rgb(sw.acc[0], sw.acc[1], sw.acc[2]);
+                ui.painter().rect(
+                    r,
+                    pal.cr(7.0),
+                    col,
+                    Stroke::new(if on { 2.6_f32 } else { 1.4_f32 }, pal.ink),
+                    StrokeKind::Inside,
+                );
+                if on {
+                    ui.painter().circle_filled(r.center(), 3.5, pal.paper_light);
+                }
+                if resp.on_hover_text(sw.name).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                    self.ui_cfg.apply_swatch(i);
+                    changed = true;
+                }
+            }
+        });
+
+        l.add_space(4.0);
+        l.horizontal(|ui| {
+            pill(ui, pal, &tf("{} favs", &[&self.ui_cfg.fav_count]), pal.paper_light, pal.ink);
+            pill(ui, pal, "sidebar_ui.bin (332 B)", pal.paper_light, pal.ink_soft);
+            if link(ui, pal, "Reset win pos").clicked() {
+                self.ui_cfg.reset_window();
+                changed = true;
+            }
+        });
+
+        // Right: full scrollable UiConfig controls
+        let mut r = ui.new_child(UiBuilder::new().max_rect(right));
+        ScrollArea::vertical().id_salt("style").auto_shrink([false, false]).show(&mut r, |ui| {
+            ui.spacing_mut().item_spacing.y = 6.0;
+            let w = ui.available_width() - 10.0;
+            let cfg = &mut self.ui_cfg;
+            // longer words elsewhere need a wider name column
+            let label_w = if lang::current() == 0 { 76.0 } else { 96.0 };
+            let mut choice = |ui: &mut egui::Ui, name: &str, opts: &[&str], val: &mut u8, base: u8| {
+                ui.horizontal(|ui| {
+                    let (lr, _) = ui.allocate_exact_size(Vec2::new(label_w, 30.0), Sense::hover());
+                    let font = theme::fit(ui.painter(), t(name), bold(13.0), label_w - 4.0);
+                    ui.painter().text(lr.left_center(), Align2::LEFT_CENTER, t(name), font, pal.ink);
+                    let mut i = val.saturating_sub(base) as usize;
+                    if segmented(ui, pal, (w - label_w - 10.0).max(120.0), opts, &mut i) {
+                        *val = i as u8 + base;
+                        changed = true;
+                    }
+                });
+            };
+
+            section_label(ui, pal, "LAYOUT");
+            choice(ui, "Menu", &["Classic", "Sidebar"], &mut cfg.ui_style, 0);
+            let mut look = (cfg.panel_look + 1) % 3;
+            let was = look;
+            choice(ui, "Look", &["Yorune", "Minecraft", "Modern"], &mut look, 0);
+            if look != was {
+                cfg.set_look((look + 2) % 3);
+            }
+            choice(ui, "Tabs on", &["Left", "Right"], &mut cfg.sidebar_side, 0);
+            choice(ui, "Columns", &["1", "2", "3"], &mut cfg.columns, 1);
+            choice(ui, "Density", &["Cozy", "Compact"], &mut cfg.density, 0);
+            choice(ui, "Settings", &["Inspector", "Inline"], &mut cfg.settings_view, 0);
+
+            ui.add_space(4.0);
+            section_label(ui, pal, "SHAPE & EFFECTS");
+            choice(ui, "Font", &["Pixel", "Smooth", "Plain"], &mut cfg.font_choice, 0);
+            choice(ui, "Corners", &["Round", "Soft", "Sharp"], &mut cfg.corner_style, 0);
+            choice(ui, "Toggles", &["Switch", "Dot", "Border"], &mut cfg.toggle_style, 0);
+            choice(ui, "Border", &["Accent", "Outline", "None"], &mut cfg.border_style, 0);
+            choice(ui, "Accent fx", &["Solid", "Grad", "Wave"], &mut cfg.accent_mode, 0);
+
+            ui.add_space(4.0);
+            section_label(ui, pal, "COLORS");
+            ui.horizontal_wrapped(|ui| {
+                label(ui, pal, "Accent");
+                changed |= ui.color_edit_button_srgb(&mut cfg.accent_rgb).changed();
+                ui.label(RichText::new(hex_rgb(cfg.accent_rgb)).font(mono(12.0)).color(pal.ink_soft));
+                if link(ui, pal, "Copy").clicked() {
+                    ui.ctx().copy_text(hex_rgb(cfg.accent_rgb));
+                }
+                if link(ui, pal, "Match launcher").clicked() {
+                    cfg.accent_rgb = pal.accent_rgb;
+                    changed = true;
+                }
+            });
+            ui.horizontal_wrapped(|ui| {
+                label(ui, pal, "Base bg");
+                if ui.color_edit_button_srgb(&mut cfg.base_rgb).changed() {
+                    cfg.clamp_base();
+                    changed = true;
+                }
+                ui.label(RichText::new(hex_rgb(cfg.base_rgb)).font(mono(12.0)).color(pal.ink_soft));
+                ui.label(
+                    RichText::new(t(if cfg.panel_look == LOOK_YORUNE { "(paper)" } else { "(dark)" }))
+                        .font(body(12.0))
+                        .color(pal.ink_soft),
+                );
+            });
+
+            ui.add_space(4.0);
+            section_label(ui, pal, "SIZING");
+            ui.spacing_mut().slider_width = (w - label_w - 70.0).max(80.0);
+            let mut slide = |ui: &mut egui::Ui, name: &str, val: &mut f32, lo: f32, hi: f32, fmt: &dyn Fn(f32) -> String| {
+                ui.horizontal(|ui| {
+                    let (lr, _) = ui.allocate_exact_size(Vec2::new(label_w, 24.0), Sense::hover());
+                    let font = theme::fit(ui.painter(), t(name), bold(13.0), label_w - 4.0);
+                    ui.painter().text(lr.left_center(), Align2::LEFT_CENTER, t(name), font, pal.ink);
+                    changed |= ui.add(egui::Slider::new(val, lo..=hi).show_value(false)).changed();
+                    ui.label(RichText::new(fmt(*val)).font(body(13.0)).color(pal.ink));
+                });
+            };
+            slide(ui, "Opacity", &mut cfg.panel_opacity, 0.5, 1.0, &|v| format!("{:.0}%", v * 100.0));
+            slide(ui, "Dim game", &mut cfg.backdrop_dim, 0.0, 0.75, &|v| format!("{:.0}%", v * 100.0));
+            slide(ui, "Tab width", &mut cfg.sidebar_width, 88.0, 144.0, &|v| format!("{v:.0}"));
+            slide(ui, "Text size", &mut cfg.text_scale, 0.78, 1.15, &|v| format!("{:.0}%", v * 100.0));
+
+            ui.add_space(4.0);
+            section_label(ui, pal, "DETAILS & TOGGLES");
+            let mut tog_pair = |ui: &mut egui::Ui, l_name: &str, l_val: &mut u8, r_name: &str, r_val: &mut u8| {
+                ui.horizontal(|ui| {
+                    let half = (w - 16.0) * 0.5;
+                    ui.allocate_ui_with_layout(Vec2::new(half, 26.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                        let mut b = *l_val != 0;
+                        if toggle(ui, pal, &mut b) {
+                            *l_val = b as u8;
+                            changed = true;
+                        }
+                        label(ui, pal, l_name);
+                    });
+                    ui.allocate_ui_with_layout(Vec2::new(half, 26.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                        let mut b = *r_val != 0;
+                        if toggle(ui, pal, &mut b) {
+                            *r_val = b as u8;
+                            changed = true;
+                        }
+                        label(ui, pal, r_name);
+                    });
+                });
+            };
+            tog_pair(ui, "Tooltips", &mut cfg.show_tooltips, "Keybinds", &mut cfg.show_keybinds);
+            tog_pair(ui, "Tab counts", &mut cfg.show_tab_counts, "Search bar", &mut cfg.show_search_bar);
+            tog_pair(ui, "Search all", &mut cfg.search_all_tabs, "Animations", &mut cfg.animations);
+            if cfg.panel_look == LOOK_YORUNE {
+                ui.horizontal(|ui| {
+                    let half = (w - 16.0) * 0.5;
+                    ui.allocate_ui_with_layout(Vec2::new(half, 26.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                        let mut on = cfg.hide_mascot == 0;
+                        if toggle(ui, pal, &mut on) {
+                            cfg.hide_mascot = !on as u8;
+                            changed = true;
+                        }
+                        label(ui, pal, "Mascot");
+                    });
+                    ui.allocate_ui_with_layout(Vec2::new(half, 26.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                        let mut on = cfg.plain_title == 0;
+                        if toggle(ui, pal, &mut on) {
+                            cfg.plain_title = !on as u8;
+                            changed = true;
+                        }
+                        label(ui, pal, "Title screen");
+                    });
+                });
+            }
+            ui.add_space(6.0);
+        });
+
+        if changed {
+            if self.ui_cfg_live_sync {
+                self.ui_cfg.keep_game_language();
+                match self.ui_cfg.save() {
+                    Ok(_) => {
+                        self.ui_cfg_dirty = false;
+                        self.ui_cfg_exists = true;
+                        self.ui_cfg_note = Msg::with("Live synced {}", &[&win::now_hms()]);
+                    }
+                    Err(e) => {
+                        self.ui_cfg_dirty = true;
+                        self.ui_cfg_note = Msg::raw(e);
+                    }
+                }
+            } else {
+                self.ui_cfg_dirty = true;
+                self.ui_cfg_note = Msg::new("Not saved yet - click Save to game");
+            }
+        }
+    }
+
+    /// Stand-in for the in-game menu, reflecting layout, shape, toggles, accent effects, and text scale.
+    fn paint_menu_preview(&mut self, p: &egui::Painter, bounds: Rect, pal: &Palette) {
+        self.art.recolor_preview(p.ctx(), self.ui_cfg.accent_rgb);
+        let c = &self.ui_cfg;
+        // Subtle backdrop dim wash inside preview card
+        if c.backdrop_dim > 0.01 {
+            p.rect_filled(bounds.expand(8.0), pal.cr(8.0), Color32::from_black_alpha((c.backdrop_dim * 130.0) as u8));
+        }
+
+        let h = bounds.height().min(bounds.width() / 1.55);
+        let mut win = Rect::from_center_size(bounds.center(), Vec2::new(h * 1.55, h));
+        let u = h / 100.0;
+        let ts = c.text_scale.clamp(0.78, 1.15);
+        let ink_look = c.panel_look == LOOK_YORUNE;
+        if ink_look && c.ui_style == 1 && c.hide_mascot == 0 {
+            win = Rect::from_min_size(
+                bounds.left_center() - Vec2::new(0.0, h * 0.42),
+                Vec2::new(bounds.width() * 0.70, h * 0.84),
+            );
+            let mh = h * 0.70;
+            let floor = bounds.bottom() + 18.0;
+            let her = Rect::from_min_max(
+                Pos2::new(bounds.right() + 14.0 - mh * self.art.preview.aspect_ratio(), floor - mh),
+                Pos2::new(bounds.right() + 14.0, floor),
+            );
+            theme::image(p, &self.art.preview, her);
+        }
+        let h = win.height();
+        let u = if ink_look { u * 0.84 } else { u };
+        let cr = |px: f32| {
+            let mult = match c.corner_style {
+                0 => 1.0,
+                1 => 0.45,
+                _ => 0.0,
+            };
+            CornerRadius::same(if c.panel_look == 0 { 0 } else { (px * u * mult) as u8 })
+        };
+        let shade = |k: f32| {
+            let [r, g, b] = c.base_rgb.map(|v| (v as f32 * k).clamp(0.0, 255.0) as u8);
+            Color32::from_rgba_unmultiplied(r, g, b, (c.panel_opacity * 255.0) as u8)
+        };
+        let acc = Color32::from_rgb(c.accent_rgb[0], c.accent_rgb[1], c.accent_rgb[2]);
+        let acc_at = |idx: usize| -> Color32 {
+            match c.accent_mode {
+                1 => acc.lerp_to_gamma(Color32::from_rgb(255, 210, 130), (idx as f32 * 0.14).min(0.65)),
+                2 => {
+                    p.ctx().request_repaint_after(Duration::from_millis(50));
+                    let phase = (p.ctx().input(|i| i.time) * 1.4 + idx as f64 * 0.55) as f32;
+                    let s = phase.sin() * 0.5 + 0.5;
+                    Color32::from_rgb(
+                        (110.0 + 130.0 * s) as u8,
+                        (110.0 + 130.0 * (phase + 2.1).sin().mul_add(0.5, 0.5)) as u8,
+                        (110.0 + 130.0 * (phase + 4.2).sin().mul_add(0.5, 0.5)) as u8,
+                    )
+                }
+                _ => acc,
+            }
+        };
+        let text = |pos: Pos2, s: &str, size: f32, col: Color32| {
+            p.text(pos, Align2::LEFT_CENTER, t(s), bold(size * u * ts), col);
+        };
+        let fg_dark = Color32::from_rgb(0x15, 0x12, 0x0F);
+        let white = if ink_look && c.ui_style == 1 { fg_dark } else { Color32::from_rgb(0xF2, 0xF2, 0xF2) };
+        let grey = if ink_look && c.ui_style == 1 { Color32::from_rgb(0x5A, 0x53, 0x49) } else { Color32::from_rgb(0xAA, 0xAC, 0xB2) };
+
+        if c.ui_style == 0 {
+            let w = (win.width() - 16.0 * u) / 5.0;
+            for (i, name) in ["Combat", "Visual", "Movement", "Player", "World"].iter().enumerate() {
+                let x = win.left() + i as f32 * (w + 4.0 * u);
+                let r = Rect::from_min_size(Pos2::new(x, win.top()), Vec2::new(w, (88.0 - (i % 3) as f32 * 14.0) * u));
+                p.rect_filled(r, cr(2.0), Color32::from_rgb(0x18, 0x18, 0x18));
+                text(Pos2::new(x + 2.5 * u, r.top() + 6.0 * u), name, 4.8, white);
+                p.hline(r.x_range(), r.top() + 12.0 * u, Stroke::new(1.0_f32, acc_at(i)));
+            }
+            return;
+        }
+
+        if ink_look {
+            p.rect_filled(win.translate(Vec2::new(2.0, 4.0)), cr(5.0), fg_dark);
+        }
+        p.rect_filled(win, cr(5.0), shade(1.0));
+        let sw = win.width() * (c.sidebar_width / 480.0);
+        let on_left = c.sidebar_side == 0;
+        let sx = if on_left { win.left() } else { win.right() - sw };
+        let side = Rect::from_min_size(Pos2::new(sx, win.top()), Vec2::new(sw, h));
+        p.rect_filled(side, cr(5.0), shade(if ink_look { 0.93 } else { 0.72 }));
+        if ink_look {
+            let lw = sw * 0.78;
+            let logo = Rect::from_center_size(
+                Pos2::new(side.center().x, win.top() + 7.5 * u),
+                Vec2::new(lw, lw / self.art.wordmark.aspect_ratio()),
+            );
+            theme::image_tinted(p, &self.art.wordmark, logo, fg_dark);
+            p.vline(if on_left { side.right() } else { side.left() }, side.y_range(), Stroke::new(1.0_f32, fg_dark));
+        } else {
+            text(Pos2::new(sx + 4.0 * u, win.top() + 7.5 * u), "YORUNE", 5.8, white);
+        }
+        for (i, (name, cnt)) in [("Combat", "15"), ("Visual", "26"), ("Movement", "29"), ("Player", "24"), ("World", "7"), ("Misc", "23")]
+            .iter()
+            .enumerate()
+        {
+            let row_step = if c.density == 1 { 10.2 } else { 12.0 };
+            let r = Rect::from_min_size(
+                Pos2::new(sx + 2.5 * u, win.top() + (16.0 + row_step * i as f32) * u),
+                Vec2::new(sw - 5.0 * u, (row_step - 1.5) * u),
+            );
+            if i == 0 && ink_look {
+                p.rect_filled(r, cr(4.0), fg_dark);
+            } else if i == 0 {
+                p.rect_filled(r, cr(2.0), acc_at(0).gamma_multiply(0.30));
+                let bx = if on_left { r.left() } else { r.right() - 1.2 * u };
+                p.rect_filled(Rect::from_min_size(Pos2::new(bx, r.top()), Vec2::new(1.2 * u, r.height())), CornerRadius::ZERO, acc_at(0));
+            }
+            text(
+                Pos2::new(r.left() + 3.5 * u, r.center().y),
+                name,
+                4.4,
+                if ink_look {
+                    if i == 0 { Color32::from_rgb(0xF1, 0xEC, 0xE0) } else { fg_dark }
+                } else if i == 0 {
+                    white
+                } else {
+                    grey
+                },
+            );
+            if c.show_tab_counts != 0 {
+                p.text(
+                    Pos2::new(r.right() - 3.5 * u, r.center().y),
+                    Align2::RIGHT_CENTER,
+                    *cnt,
+                    bold(3.6 * u * ts),
+                    if i == 0 && ink_look { acc_at(0) } else { grey },
+                );
+            }
+        }
+
+        let mx = if on_left { win.left() + sw } else { win.left() };
+        let mw = win.width() - sw;
+        text(Pos2::new(mx + 5.0 * u, win.top() + 7.5 * u), "Combat", 5.4, white);
+        if c.show_search_bar != 0 {
+            let sr = Rect::from_min_size(Pos2::new(mx + mw * 0.44, win.top() + 4.0 * u), Vec2::new(mw * 0.48, 7.2 * u));
+            p.rect(sr, cr(2.0), shade(0.90), Stroke::new(1.0_f32, if ink_look { fg_dark } else { grey }), StrokeKind::Inside);
+            text(Pos2::new(sr.left() + 2.5 * u, sr.center().y), "Search...", 3.4, grey);
+        }
+        p.hline(
+            mx..=mx + mw,
+            win.top() + 14.0 * u,
+            Stroke::new(1.0_f32, if ink_look { Color32::from_black_alpha(50) } else { Color32::from_white_alpha(28) }),
+        );
+        let cols = c.columns.clamp(1, 3) as usize;
+        let gap = if c.density == 1 { 2.0 * u } else { 3.0 * u };
+        let card_h = if c.density == 1 { 9.5 * u } else { 12.0 * u };
+        let row_step = card_h + gap;
+        let rows = if c.density == 1 { 6 } else { 5 };
+        let cw = (mw - 10.0 * u - gap * (cols as f32 - 1.0)) / cols as f32;
+        for row in 0..rows {
+            for col in 0..cols {
+                let r = Rect::from_min_size(
+                    Pos2::new(mx + 5.0 * u + col as f32 * (cw + gap), win.top() + 18.0 * u + row as f32 * row_step),
+                    Vec2::new(cw, card_h),
+                );
+                let on = (row + col) % 3 == 0;
+                let a = acc_at(row + col);
+                p.rect_filled(r, cr(2.0), if ink_look { if on { a } else { shade(1.05) } } else { shade(1.35) });
+                if on && !ink_look {
+                    p.rect_filled(r, cr(2.0), a.gamma_multiply(c.toggle_style.eq(&2).then_some(0.14).unwrap_or(0.22)));
+                }
+                let stroke_col = if on && c.toggle_style == 2 {
+                    a
+                } else if ink_look {
+                    fg_dark
+                } else if on {
+                    a
+                } else {
+                    Color32::from_black_alpha(130)
+                };
+                p.rect_stroke(r, cr(2.0), Stroke::new(if on && c.toggle_style == 2 { 1.8_f32 } else { 1.0_f32 }, stroke_col), StrokeKind::Inside);
+                p.rect_filled(
+                    Rect::from_min_size(Pos2::new(r.left() + 3.5 * u, r.center().y - 1.2 * u), Vec2::new(cw * 0.36, 2.2 * u)),
+                    CornerRadius::ZERO,
+                    if on { white } else { grey.gamma_multiply(0.75) },
+                );
+                if c.show_keybinds != 0 && cw > 26.0 * u {
+                    p.rect_filled(
+                        Rect::from_center_size(Pos2::new(r.right() - 15.0 * u, r.center().y), Vec2::new(5.5 * u, 3.6 * u)),
+                        cr(1.0),
+                        Color32::from_black_alpha(45),
+                    );
+                }
+                match c.toggle_style {
+                    1 => {
+                        p.circle_filled(
+                            Pos2::new(r.right() - 5.5 * u, r.center().y),
+                            2.2 * u,
+                            if on { a } else { Color32::from_black_alpha(95) },
+                        );
+                    }
+                    2 => {}
+                    _ => {
+                        let t = Rect::from_center_size(Pos2::new(r.right() - 7.0 * u, r.center().y), Vec2::new(8.0 * u, 4.4 * u));
+                        if ink_look {
+                            let k = Pos2::new(if on { t.right() - t.height() * 0.5 } else { t.left() + t.height() * 0.5 }, t.center().y);
+                            p.rect(t, cr(2.2), if on { a } else { Color32::from_rgb(0xE5, 0xDE, 0xCD) }, Stroke::new(1.0_f32, fg_dark), StrokeKind::Inside);
+                            p.circle_filled(k, t.height() * 0.30, fg_dark);
+                        } else {
+                            p.rect_filled(t, cr(2.0), if on { a } else { Color32::from_black_alpha(120) });
+                        }
+                    }
+                }
+            }
+        }
+        let edge = match c.border_style {
+            0 => acc_at(0),
+            1 => Color32::from_black_alpha(230),
+            _ => return,
+        };
+        p.rect_stroke(win, cr(5.0), Stroke::new(2.0_f32, edge), StrokeKind::Inside);
+    }
+
+    fn render_logs_tab(&mut self, ui: &mut egui::Ui, pal: &Palette) {
+        let mut do_reload = false;
+        let mut do_clear = false;
+        let mut copy_text: Option<String> = None;
+
+        let q = self.log_filter.trim().to_ascii_lowercase();
+        let errors_only = self.log_errors_only;
+        let lines = match self.log_view {
+            LogView::Game => &self.game_log_lines,
+            LogView::Launcher => &self.launcher_logs,
+        };
+        let filtered_count = lines
+            .iter()
+            .filter(|line| {
+                let low = line.to_ascii_lowercase();
+                let is_bad = ["failed", "error", "warning", "invalid", "timed out"].iter().any(|w| low.contains(w));
+                (!errors_only || is_bad) && (q.is_empty() || low.contains(&q))
+            })
+            .count();
+
+        ui.horizontal(|ui| {
+            heading(ui, pal, "Logs");
+            ui.add_space(10.0);
+            let mut i = (self.log_view == LogView::Launcher) as usize;
+            if segmented(ui, pal, 180.0, &["Game", "Launcher"], &mut i) {
+                self.log_view = if i == 0 { LogView::Game } else { LogView::Launcher };
+                do_reload = true;
+            }
+            pill(ui, pal, &tf("{} lines", &[&filtered_count]), pal.paper_light, pal.ink);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if self.log_view == LogView::Game {
+                    if button(ui, pal, "Open file", true).clicked() {
+                        if let Some(d) = Self::data_dir() {
+                            win::open_path(&d.join("logs.txt"));
+                        }
+                    }
+                } else if button(ui, pal, "Clear", !self.launcher_logs.is_empty()).clicked() {
+                    do_clear = true;
+                }
+                if button(ui, pal, "Copy", true).clicked() {
+                    let src = match self.log_view {
+                        LogView::Game => &self.game_log_lines,
+                        LogView::Launcher => &self.launcher_logs,
+                    };
+                    let out: Vec<&str> = src
+                        .iter()
+                        .filter(|line| {
+                            let low = line.to_ascii_lowercase();
+                            let is_bad = ["failed", "error", "warning", "invalid", "timed out"].iter().any(|w| low.contains(w));
+                            (!errors_only || is_bad) && (q.is_empty() || low.contains(&q))
+                        })
+                        .map(|s| s.as_str())
+                        .collect();
+                    copy_text = Some(out.join("\n"));
+                }
+                ui.add_space(4.0);
+                toggle(ui, pal, &mut self.auto_refresh_logs);
+                label(ui, pal, "Live");
+            });
+        });
+        if let Some(text) = copy_text {
+            ui.ctx().copy_text(text);
+        }
+        if do_clear {
+            self.launcher_logs.clear();
+        }
+        if do_reload {
+            self.reload_game_log();
+        }
+        ui.add_space(6.0);
+
+        ui.horizontal(|ui| {
+            label(ui, pal, "Filter");
+            ui.add(
+                egui::TextEdit::singleline(&mut self.log_filter)
+                    .hint_text(t("Type to filter log lines..."))
+                    .desired_width(240.0),
+            );
+            if !self.log_filter.is_empty() && link(ui, pal, "Clear").clicked() {
+                self.log_filter.clear();
+            }
+            ui.add_space(14.0);
+            toggle(ui, pal, &mut self.log_errors_only);
+            label(ui, pal, "Errors only");
+        });
+        ui.add_space(6.0);
+
+        let q = self.log_filter.trim().to_ascii_lowercase();
+        let errors_only = self.log_errors_only;
+        let lines = match self.log_view {
+            LogView::Game => &self.game_log_lines,
+            LogView::Launcher => &self.launcher_logs,
+        };
+        let r = ui.available_rect_before_wrap();
+        card(ui.painter(), pal, r, pal.log_bg);
+        let mut l = ui.new_child(UiBuilder::new().max_rect(r.shrink2(Vec2::new(16.0, 12.0))));
+        ScrollArea::vertical().id_salt("log").auto_shrink([false, false]).stick_to_bottom(true).show(&mut l, |ui| {
+            ui.spacing_mut().item_spacing.y = 4.0;
+            let mut shown = 0usize;
+            for line in lines {
+                let low = line.to_ascii_lowercase();
+                let bad = ["failed", "error", "warning", "invalid", "timed out"].iter().any(|w| low.contains(w));
+                if (!errors_only || bad) && (q.is_empty() || low.contains(&q)) {
+                    shown += 1;
+                    ui.label(RichText::new(line).font(mono(13.0)).color(if bad { pal.accent } else { pal.log_fg }));
+                }
+            }
+            if shown == 0 {
+                ui.label(RichText::new(t("No matching log lines.")).font(mono(13.0)).color(pal.log_fg));
+            }
+        });
+    }
+
+    fn render_settings_tab(&mut self, ui: &mut egui::Ui, pal: &Palette) {
+        heading(ui, pal, "Settings");
+        ui.add_space(6.0);
+        let w = ui.available_width().min(780.0);
+        let mut save = false;
+        let mut picked = None;
+
+        ScrollArea::vertical().id_salt("settings_scroll").auto_shrink([false, false]).show(ui, |ui| {
+            section_label(ui, pal, "LANGUAGE");
+            ui.horizontal(|ui| {
+                label(ui, pal, "Changes the launcher and the in-game menu");
+                ui.add_space(6.0);
+                if link(ui, pal, "Show welcome screen").clicked() {
+                    self.cfg.welcomed = false;
+                    save = true;
+                }
+            });
+            picked = language_grid(ui, pal, w);
+            ui.add_space(10.0);
+
+            section_label(ui, pal, "LAUNCHER THEME");
+            ui.add_space(2.0);
+            let gap = 8.0;
+            let sw = (w - gap * 3.0) / 4.0;
+            egui::Grid::new("launcher_themes").spacing(Vec2::splat(gap)).show(ui, |ui| {
+                for (i, t) in LAUNCHER_THEMES.iter().enumerate() {
+                    let on = self.cfg.launcher_theme == i;
+                    let (r, resp) = ui.allocate_exact_size(Vec2::new(sw, 42.0), Sense::click());
+                    let bg = if on { pal.ink } else if resp.hovered() { pal.paper_deep } else { pal.paper_light };
+                    card(ui.painter(), pal, r, bg);
+                    let dot = Pos2::new(r.left() + 19.0, r.center().y);
+                    // Split swatch preview: paper half + accent circle
+                    ui.painter().circle(dot, 9.0, t.paper, Stroke::new(1.6_f32, if on { pal.paper } else { pal.ink }));
+                    ui.painter().circle_filled(Pos2::new(dot.x + 12.0, dot.y), 5.0, Color32::from_rgb(t.accent[0], t.accent[1], t.accent[2]));
+                    ui.painter().text(
+                        Pos2::new(dot.x + 24.0, dot.y),
+                        Align2::LEFT_CENTER,
+                        t.name,
+                        bold(13.0),
+                        if on { pal.paper } else { pal.ink },
+                    );
+                    if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                        self.cfg.launcher_theme = i;
+                        self.cfg.custom_accent = None;
+                        save = true;
+                    }
+                    if i % 4 == 3 {
+                        ui.end_row();
+                    }
+                }
+            });
+
+            ui.add_space(6.0);
+            let row = |ui: &mut egui::Ui, title: &str, note: &str, add: &mut dyn FnMut(&mut egui::Ui)| {
+                let (r, _) = ui.allocate_exact_size(Vec2::new(w, 58.0), Sense::hover());
+                card(ui.painter(), pal, r, pal.paper_light);
+                let mut c = ui.new_child(
+                    UiBuilder::new()
+                        .max_rect(r.shrink2(Vec2::new(16.0, 0.0)))
+                        .layout(egui::Layout::right_to_left(egui::Align::Center)),
+                );
+                add(&mut c);
+                // the words go in the space the control left over
+                let room = (c.min_rect().left() - r.left() - 28.0).max(120.0);
+                for (text, y, font, colour) in [(t(title), 10.0, bold(15.0), pal.ink), (t(note), 31.0, body(13.0), pal.ink_soft)] {
+                    let font = theme::fit(ui.painter(), text, font, room);
+                    ui.painter().text(r.left_top() + Vec2::new(16.0, y), Align2::LEFT_TOP, text, font, colour);
+                }
+            };
+
+            let cfg = &mut self.cfg;
+            row(ui, "Custom accent", "Override the active launcher theme's accent color", &mut |ui| {
+                if cfg.custom_accent.is_some() && link(ui, pal, "Reset").clicked() {
+                    cfg.custom_accent = None;
+                    save = true;
+                }
+                let mut rgb = cfg.custom_accent.unwrap_or(LAUNCHER_THEMES[cfg.launcher_theme.min(7)].accent);
+                ui.label(RichText::new(hex_rgb(rgb)).font(mono(12.5)).color(pal.ink_soft));
+                if ui.color_edit_button_srgb(&mut rgb).changed() {
+                    cfg.custom_accent = Some(rgb);
+                    save = true;
+                }
+            });
+            row(ui, "Halftone shading", "Manga dot pattern behind the mascot", &mut |ui| {
+                if cfg.show_halftone {
+                    ui.spacing_mut().slider_width = 110.0;
+                    if ui.add(egui::Slider::new(&mut cfg.halftone_strength, 0.3..=1.6).show_value(false)).changed() {
+                        save = true;
+                    }
+                }
+                save |= toggle(ui, pal, &mut cfg.show_halftone);
+            });
+            row(ui, "Launcher corners", "Corner roundness across cards, pills and buttons", &mut |ui| {
+                let mut c = cfg.launcher_corners as usize;
+                if segmented(ui, pal, 220.0, &["Round", "Soft", "Sharp"], &mut c) {
+                    cfg.launcher_corners = c as u8;
+                    save = true;
+                }
+            });
+            row(ui, "Border weight", "Ink stroke thickness on cards and the window frame", &mut |ui| {
+                let mut b = cfg.border_weight as usize;
+                if segmented(ui, pal, 220.0, &["Thin", "Normal", "Bold"], &mut b) {
+                    cfg.border_weight = b as u8;
+                    save = true;
+                }
+            });
+
+            ui.add_space(10.0);
+            section_label(ui, pal, "MASCOT");
+            ui.add_space(2.0);
+            row(ui, "Animations", "Blinking, breathing, hover hops, click bounces and reactions", &mut |ui| {
+                save |= toggle(ui, pal, &mut cfg.mascot_animated);
+            });
+            row(ui, "Sparkles", "Ink-outlined sparkle ticks when clicked or after loading", &mut |ui| {
+                save |= toggle(ui, pal, &mut cfg.mascot_sparkles);
+            });
+            row(ui, "Cursor lean", "Subtle parallax tilt toward the mouse pointer", &mut |ui| {
+                save |= toggle(ui, pal, &mut cfg.mascot_cursor_lean);
+            });
+
+            ui.add_space(10.0);
+            section_label(ui, pal, "LAUNCHING");
+            ui.add_space(2.0);
+            row(ui, "Launch by itself", "Starts Minecraft and loads Yorune when versions match", &mut |ui| {
+                save |= toggle(ui, pal, &mut cfg.auto_load_on_launch);
+            });
+            row(ui, "Close after loading", "Shuts this window once Yorune is in the game", &mut |ui| {
+                save |= toggle(ui, pal, &mut cfg.close_on_load);
+            });
+            row(ui, "Let Minecraft read the file", "Required so Minecraft UWP can load the DLL", &mut |ui| {
+                save |= toggle(ui, pal, &mut cfg.grant_uwp_acl);
+            });
+            row(ui, "Wait before loading", "Extra pause after the game window appears", &mut |ui| {
+                if button(ui, pal, "+", cfg.load_delay_ms < 15_000).clicked() {
+                    cfg.load_delay_ms = (cfg.load_delay_ms + 500).min(15_000);
+                    save = true;
+                }
+                ui.add_sized(
+                    Vec2::new(62.0, 24.0),
+                    Label::new(RichText::new(format!("{:.1} s", cfg.load_delay_ms as f32 / 1000.0)).font(bold(15.0)).color(pal.ink)),
+                );
+                if button(ui, pal, "-", cfg.load_delay_ms > 500).clicked() {
+                    cfg.load_delay_ms = cfg.load_delay_ms.saturating_sub(500).max(500);
+                    save = true;
+                }
+            });
+
+            ui.add_space(10.0);
+            ui.horizontal(|ui| {
+                for (name, sub) in [("Open data folder", ""), ("Open configs", "Configs")] {
+                    if button(ui, pal, name, true).clicked() {
+                        if let Some(base) = Self::data_dir() {
+                            let dir = if sub.is_empty() { base } else { base.join(sub) };
+                            let _ = fs::create_dir_all(&dir);
+                            win::open_path(&dir);
+                        }
+                    }
+                }
+                if button(ui, pal, "Reset launcher prefs", true).clicked() {
+                    let keep_dirs = cfg.scan_dirs.clone();
+                    let keep_dll = cfg.selected_dll.clone();
+                    let (language, welcomed) = (cfg.language, cfg.welcomed);
+                    *cfg = LauncherConfig {
+                        scan_dirs: keep_dirs,
+                        selected_dll: keep_dll,
+                        language,
+                        welcomed,
+                        ..LauncherConfig::default()
+                    };
+                    save = true;
+                }
+            });
+            ui.add_space(10.0);
+        });
+
+        if save {
+            self.cfg.save();
+        }
+        if let Some(language) = picked {
+            self.set_language(ui.ctx(), language);
+        }
+    }
+
+    fn render_credits_tab(&mut self, ui: &mut egui::Ui, pal: &Palette) {
+        let area = ui.max_rect();
+        let col_w = (area.width() * 0.45).clamp(390.0, 470.0);
+        let col = Rect::from_min_max(
+            area.min + Vec2::new(MARGIN, 18.0),
+            Pos2::new(area.left() + MARGIN + col_w, area.bottom() - 20.0),
+        );
+
+        // Reuse the original Yorune mascot design here, gently smiling and blinking.
+        self.render_mascot(ui, area, col.right(), pal, true);
+
+        let mut ui = ui.new_child(UiBuilder::new().max_rect(col));
+        let ui = &mut ui;
+
+        ui.horizontal(|ui| {
+            let (ir, _) = ui.allocate_exact_size(Vec2::splat(34.0), Sense::hover());
+            theme::image(ui.painter(), &self.art.icon, ir);
+            ui.add_space(4.0);
+            heading(ui, pal, "Credits");
+        });
+        ui.add_space(4.0);
+        let mc_label = self
+            .mc_version
+            .as_deref()
+            .map(|v| format!("Minecraft {}", short_version(v)))
+            .unwrap_or_else(|| "Minecraft UWP".to_owned());
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = Vec2::new(6.0, 4.0);
+            pill(ui, pal, "Yorune v0.1.0", pal.accent, pal.accent_fg);
+            pill(ui, pal, &mc_label, pal.paper_light, pal.ink);
+            pill(ui, pal, "CC BY-NC 4.0", pal.paper_light, pal.ink_soft);
+        });
+        ui.add_space(10.0);
+
+        let credit_card = |ui: &mut egui::Ui, title: &str, body_text: &str, extra: &str| {
+            let cw = ui.available_width() - 6.0;
+            let frame = egui::Frame::NONE
+                .fill(pal.paper_light)
+                .stroke(Stroke::new(pal.line, pal.ink))
+                .corner_radius(pal.cr(12.0))
+                .inner_margin(egui::Margin::symmetric(16, 11));
+            frame.show(ui, |ui| {
+                ui.set_width((cw - 32.0).max(100.0));
+                ui.spacing_mut().item_spacing.y = 3.0;
+                ui.label(RichText::new(t(title)).font(black(12.5)).color(pal.accent));
+                ui.add(Label::new(RichText::new(t(body_text)).font(bold(13.5)).color(pal.ink)).wrap());
+                ui.add(Label::new(RichText::new(t(extra)).font(body(12.5)).color(pal.ink_soft)).wrap());
+            });
+        };
+
+        ScrollArea::vertical().id_salt("credits").auto_shrink([false, false]).show(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 8.0;
+            credit_card(
+                ui,
+                "ORIGINAL CLIENT",
+                "By Intop, marioCST, NRGJobro, White & HackerHansen",
+                "Updated by Strayings",
+            );
+            credit_card(
+                ui,
+                "FOUNDATION & HOOKS",
+                "Built on Horion, with libhat by Brady",
+                "Sidebar ClickGUI, Yorune print theme & native Rust launcher",
+            );
+            credit_card(
+                ui,
+                "LIBRARIES",
+                "eframe / egui, rfd, serde, serde_json, windows-sys",
+                "Single-binary launcher with embedded sprites & zero external assets",
+            );
+            credit_card(
+                ui,
+                "MASCOT & LICENSE",
+                "Yorune catgirl mascot (classic sweater & Minecraft hoodie)",
+                "Click her on Play or Credits to interact  |  Licensed CC BY-NC 4.0",
+            );
+
+            ui.add_space(4.0);
+            let sw = ui.available_width() - 6.0;
+            let (sr, _) = ui.allocate_exact_size(Vec2::new(sw, 56.0), Sense::hover());
+            card(ui.painter(), pal, sr, pal.paper_deep);
+            ui.painter().text(sr.left_top() + Vec2::new(16.0, 11.0), Align2::LEFT_TOP, t("ACTIVE PALETTE"), black(11.5), pal.ink_soft);
+            let step = ((sw - 32.0) / 4.0).max(74.0);
+            let mut sx = sr.left() + 16.0;
+            for (name, c) in [
+                ("Paper", pal.paper),
+                ("Card", pal.paper_light),
+                ("Ink", pal.ink),
+                ("Accent", pal.accent),
+            ] {
+                let chip = Rect::from_min_size(Pos2::new(sx, sr.top() + 30.0), Vec2::new(14.0, 14.0));
+                ui.painter().rect(chip, pal.cr(4.0), c, Stroke::new(1.4_f32, pal.ink), StrokeKind::Inside);
+                ui.painter().text(Pos2::new(chip.right() + 6.0, chip.center().y), Align2::LEFT_CENTER, t(name), bold(12.0), pal.ink);
+                sx += step;
+            }
+        });
+    }
+}
+
+#[cfg(feature = "shots")]
+impl LauncherApp {
+    fn take_shots(&mut self, ctx: &egui::Context) {
+        const EACH: u64 = 45;
+        let frame = ctx.cumulative_pass_nr();
+        let step = (frame / EACH) as usize;
+        let small = step >= 8;
+        let all = [Tab::Launch, Tab::Launch, Tab::Launch, Tab::Builds, Tab::Theme, Tab::Logs, Tab::Settings, Tab::Credits];
+        if step >= all.len() * 2 {
+            std::process::exit(0);
+        }
+        self.tab = all[step % 8];
+        self.cfg.welcomed = step % 8 != 0;
+        self.dll_loaded = step % 8 == 2;
+        if frame % EACH == 1 {
+            let s = if small { Vec2::new(940.0, 600.0) } else { Vec2::new(1040.0, 640.0) };
+            ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(s));
+        }
+        if frame % EACH == EACH - 6 {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(step)));
+        }
+        let shots: Vec<_> = ctx.input(|i| {
+            i.raw.events.iter().filter_map(|e| match e {
+                egui::Event::Screenshot { image, user_data, .. } => Some((image.clone(), user_data.clone())),
+                _ => None,
+            }).collect()
+        });
+        for (img, ud) in shots {
+            let n = ud.data.as_ref().and_then(|d| d.downcast_ref::<usize>().copied()).unwrap_or(99);
+            let dir = std::env::var("YORUNE_SHOTS").unwrap_or_default();
+            let _ = fs::write(format!("{dir}/{n:02}_{}x{}.rgba", img.size[0], img.size[1]), img.as_raw());
+        }
+        ctx.request_repaint();
+    }
+}

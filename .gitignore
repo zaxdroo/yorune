@@ -1,0 +1,11 @@
+__pycache__/
+*.pyc
+target/
+decompiler/build/
+decompiler/output/
+decompiler/yorune-decompile.exe
+client/yorune_26_71_patch_manifest.json
+client/live_test_*.log
+client/live_test_config_backup.conf
+client/live_test_results.json
+website_src/tools/modules_raw.json

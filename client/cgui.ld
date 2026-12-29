@@ -1,0 +1,28 @@
+ENTRY(cgui_entry_table)
+/* places inside the original client that the HUD hooks jump back to */
+dll_client_instance  = 0x1803ba1d0;
+dll_watermark_done   = 0x180053d5f;
+dll_watermark_resume = 0x1800531b4;
+dll_set_ctx          = 0x18000b3b0;
+dll_orig_render_screen = 0x1803b8450;
+dll_nineslice_hook   = 0x180058830;
+dll_popups_done      = 0x180055038;
+dll_popups_resume    = 0x1800543c4;
+SECTIONS
+{
+    . = 0x180428000;
+    .text : { *(.entry) *(.text*) }
+    .rdata ALIGN(16) : { *(.rodata*) *(.rdata*) }
+    .data ALIGN(16) : { *(.data*) }
+    .bss ALIGN(16) : { *(.bss*) *(COMMON) }
+    _cgui_end = .;
+    /DISCARD/ : {
+        *(.pdata*)
+        *(.xdata*)
+        *(.eh_frame*)
+        *(.comment*)
+        *(.note*)
+        *(.rdata$zzz*)
+        *(.reloc*)
+    }
+}

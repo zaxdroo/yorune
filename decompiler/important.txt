@@ -1,0 +1,76 @@
+# The things worth having, re-read from the game on every run:   name | kind | data
+#   table    the pattern is a "lea reg,[table]": the class's virtual function table
+#   parents  the class's parent classes, nearest first (found by following its constructor)
+#   holder   the biggest table that contains the named function
+#   func     the function that matches
+#   virtual  the one function in the class's table that starts like this
+#   field    the number in [ ] inside the pattern is the field's offset
+#   slot     the field read by the function in that slot of the class's table (check after updates)
+#   component the name of a registry component; its key is computed and looked for in the game's code
+
+# ---- classes ----------------------------------------------------------------------------------
+ClientInstance | table | 48 8D 05 ? ? ? ? 49 89 45 00 48 8D 05 ? ? ? ? 49 89 45 18 48 8D 05 ? ? ? ? 49 89 45 20 48 8D 05 ? ? ? ?
+LocalPlayer | table | 48 8D 05 ? ? ? ? 49 89 45 00 49 8D 8D F8 0C 00 00
+LocalPlayer | parents | Player Mob Actor
+Level | holder | MultiPlayerLevel::tick
+Dimension | holder | Dimension::getTimeOfDay
+GameMode | table | 48 8D 05 ? ? ? ? 48 89 01 48 89 51 08 48 C7 41 10 FF FF FF FF
+
+SurvivalMode | after | GameMode
+MinecraftGame | table | 48 8D 05 ? ? ? ? 48 89 02 48 8D 05 ? ? ? ? 48 89 42 18
+Minecraft | table | 48 8D 05 ? ? ? ? 49 89 06 48 8B 06 49 89 46 18
+Options | table | 48 8D 05 ? ? ? ? 49 89 06 48 8D 05 ? ? ? ? 49 89 46 08 48 8D 05 ? ? ? ? 49 89 46 10 48 8D 05 ? ? ? ? 49 89 46 18 41 0F 11 86 68 1A 00 00
+LoopbackPacketSender | table | 48 8D 05 ? ? ? ? 48 89 01 48 89 79 20
+Inventory | table | 48 8D 05 ? ? ? ? 48 8B 9D 40 07 00 00
+BlockSource | table | 48 8D 05 ? ? ? ? 48 89 01 E8 ? ? ? ? 41 89 46 18
+LevelRenderer | table | 48 8D 05 ? ? ? ? 48 89 07 48 8D 05 ? ? ? ? 48 89 47 08 C7 47 28 00 00 00 00 48 89 BD 30 05 00 00
+LevelRendererPlayer | table | 48 8D 05 ? ? ? ? 48 89 01 48 8D 05 ? ? ? ? 48 89 81 88 0C 00 00 48 8D 05 ? ? ? ? 48 89 81 90 0C 00 00 48 8D 05 ? ? ? ? 48 89 81 98 0C 00 00 48 8D 05 ? ? ? ? 48 89 81 B0 0C 00 00 F2 0F 10 05 ? ? ? ?
+
+# ---- functions --------------------------------------------------------------------------------
+ClientInstance::getLocalPlayer | func | 48 83 EC 48 48 8B 05 ? ? ? ? 48 31 E0 48 89 44 24 40 48 8D 91 ? ? ? ? 48 8D 4C 24 20
+Actor::getPosition | func | 48 89 D0 48 8B 89 ? ? ? ? 8B 51 08 89 50 08 48 8B 09 48 89 08 C3
+Actor::setVelocity | func | 48 8B 81 ? ? ? ? 8B 4A 08 89 48 20 48 8B 0A 48 89 48 18 C3
+
+# ---- attacking --------------------------------------------------------------------------------
+# attack sends action code 1 and interact sends 0; older clients have attack one slot too early.
+GameMode::attack | virtual | 4D 89 C1 41 B0 01 E9
+GameMode::interact | func | 55 41 57 41 56 41 55 41 54 56 57 53 48 81 EC 78 06 00 00 48 8D AC 24 80 00 00 00 48 C7 85 F0 05 00 00 FE FF FF FF 44 89 CB
+LocalPlayer::swing | func | 56 57 55 53 48 81 EC 88 00 00 00 44 89 C7 89 D3
+GameMode.player | field | 48 8D 05 ? ? ? ? 48 89 01 48 89 51 [08] 48 C7 41 10 FF FF FF FF
+
+# ---- everything else in the world (the entity component registry) -----------------------------
+Actor.registry | field | 4C 8B 49 [10] 8B 41 18 4D 8B 59 48 49 8B 51 50
+Actor.entityId | field | 4C 8B 49 10 8B 41 [18] 4D 8B 59 48 49 8B 51 50
+ActorOwnerComponent | component | ActorOwnerComponent
+ActorTypeComponent | component | ActorTypeComponent
+
+# ---- how to reach the local player ------------------------------------------------------------
+MinecraftGame.clientInstances | field | 56 57 48 83 EC 28 48 8B B1 [? ? ? ?] 48 8B 3E 48 39 F7 75 ? 48 83 C4 28 5F 5E C3 0F 1F 40 00 48 89 C7 48 39 F0 74 ? 48 8B 4F ? 48 8B 01 48 8B 80 30 06 00 00
+MapNode.clientInstance | field | 56 57 48 83 EC 28 48 8B B1 ? ? ? ? 48 8B 3E 48 39 F7 75 ? 48 83 C4 28 5F 5E C3 0F 1F 40 00 48 89 C7 48 39 F0 74 ? 48 8B 4F [?] 48 8B 01 48 8B 80 30 06 00 00
+ClientInstance.getLocalPlayerSlotOffset | field | 56 48 83 EC 20 48 89 D6 48 8B 01 48 8B 40 [?] FF 15 ? ? ? ? 48 85 C0 74 ? 48 8B 08 4C 8B 81
+ClientInstance.localPlayerRef | field | 48 83 EC 48 48 8B 05 ? ? ? ? 48 31 E0 48 89 44 24 40 48 8D 91 [? ? ? ?] 48 8D 4C 24 20
+
+# ---- player and actor fields -------------------------------------------------------------------
+Actor.stateVector | field | 48 8B 81 [? ? ? ?] 8B 4A 08 89 48 20 48 8B 0A 48 89 48 18 C3
+Actor.aabbShape | field | 48 89 D0 48 8B 89 [? ? ? ?] 41 80 F8 06
+Actor.rotation | field | 48 8B 81 [? ? ? ?] F2 0F 10 00 F2 0F 11 40 08 E9
+Actor.level | field | 56 48 83 EC 60 48 89 CE 48 8B 89 [? ? ? ?] 48 8B 01 48 8B 80 20 06 00 00
+Actor.entityData | field | 56 57 48 83 EC 28 48 8B 81 [? ? ? ?] 48 85 C0 74 ? 8B 50 08 48 8B 00 29 C2
+Actor.dimension | field | 49 8B 8F [? ? ? ?] 66 0F 1F 44 00 00
+# flag bits: 1 = player, 2 = mob
+Actor.categories | field | 41 F6 84 24 [? ? ? ?] 01 75 ? 41 80 BC 24 DC 01 00 00 00
+# counts down from 10 after being hurt; tickCount goes up by 20 a second
+Actor.hurtTime | field | 8B 86 [? ? ? ?] 85 C0 7E ? FF C8 89 86 C4 01 00 00
+Actor.tickCount | field | F3 0F 2A 8E [? ? ? ?] F3 0F 59 0D ? ? ? ?
+Actor.removed | field | 80 B9 [? ? ? ?] 00 0F 85 ? ? ? ? 48 89 CE 48 8B 51 10
+Player.destroyingBlock | field | 80 BE [? ? ? ?] 00 74 ? 48 8B 8E 00 02 00 00
+Player.supplies | field | 48 8B 81 [? ? ? ?] 80 B8 B0 00 00 00 00 74 ? 48 8D 05
+Player.gameMode | field | 48 8B 89 [? ? ? ?] 48 8B 01 48 8B 80 90 00 00 00 48 8B 15 ? ? ? ? 48 FF E2
+
+# ---- other fields ------------------------------------------------------------------------------
+ClientInstance.minecraftGame | slot | 57
+ClientInstance.levelRenderer | slot | 161
+ClientInstance.packetSender | slot | 264
+Level.dimensionManager | slot | 10
+Level.playerList | slot | 319
+Level.hitResult | slot | 335

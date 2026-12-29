@@ -1,0 +1,93 @@
+# Functions the tool looks for, one per line:   name | kind | byte pattern (? = any byte)
+#   func    the function that starts at, or holds, the match
+#   inside  the function that holds the match
+#   call    the match is a call: the function it goes to
+# `yorune-decompile makesig <address>` prints a line like these for any address.
+# client_* are places the client looks up whose real names are not known.
+
+client_sig_1 | func | 56 57 53 48 83 EC 70 44 0F 29 54 24 60 44 0F 29 4C 24 50 44 0F 29 44 24 40 0F 29 7C 24 30 0F 29 74 24 20 4C 89 C6
+client_sig_2 | inside | 48 8B 0D ? ? ? ? 48 89 F2 41 B0 64
+client_sig_3 | func | 55 41 57 41 56 41 54 56 57 53 48 81 EC B0 01 00 00 48 8D AC 24 80 00 00 00 48 C7 85 28 01 00 00 FE FF FF FF 44 89 C3
+Actor::getAttachPos | func | 41 57 41 56 41 55 41 54 56 57 55 53 48 83 EC 78 0F 29 74 24 60 48 89 D6 41 8D 40 FF
+client_sig_6 | func | 55 56 57 48 81 EC B0 00 00 00 48 8D AC 24 80 00 00 00 48 C7 45 28 FE FF FF FF 48 89 CE 48 8D 05 ? ? ? ? 48 89 45 E0
+Actor::save | func | 55 41 57 41 56 41 55 41 54 56 57 53 48 81 EC F8 04 00 00 48 8D AC 24 80 00 00 00 0F 29 B5 60 04 00 00 48 C7 85 58 04 00 00 FE FF FF FF 48 89 95 40 04 00 00
+uses_RenderMaterialGroup_common | inside | 48 8D 15 ? ? ? ? 48 8D 4D F0 4C 8D 45 B8 E8 ? ? ? ? 90 48 8B 45 F8 48 85 C0 74 0A F0 FF 40 08 48 8B 45 F8 EB 02 31 C0 48 8B 4D F0 48 89 0D E2 44 D8 11
+client_sig_10 | inside | 48 8D 0D ? ? ? ? 48 89 4B 10 48 89 D9
+client_sig_11 | func | 55 41 57 41 56 41 55 41 54 56 57 53 48 81 EC 38 01 00 00 48 8D AC 24 80 00 00 00 48 C7 85 B0 00 00 00 FE FF FF FF 4D 89 CF 4D 89 C6 48 89 D6
+client_sig_12 | func | 41 57 41 56 56 57 53 48 83 EC 30 48 89 CE 48 8D 79 28
+client_sig_13 | func | 55 56 57 48 83 EC 50 48 8D 6C 24 50 48 C7 45 F8 FE FF FF FF 48 89 D6 48 89 CF 48 8B 0D ? ? ? ?
+InventoryAction::InventoryAction | inside | 4C 8D 35 ? ? ? ? 4C 89 B6 D0 00 00 00 48 8D 86 50 01 00 00
+client_sig_15 | func | 56 57 48 83 EC 28 48 89 D7 48 89 CE 0F B6 42 22
+client_sig_17 | func | 55 41 57 41 56 41 55 41 54 56 57 53 48 81 EC B8 00 00 00 48 8D AC 24 80 00 00 00 48 C7 45 30 FE FF FF FF 48 8B 41 08 48 85 C0
+client_sig_18 | func | 55 41 57 41 56 41 55 41 54 56 57 53 48 81 EC 38 01 00 00 48 8D AC 24 80 00 00 00 48 C7 85 B0 00 00 00 FE FF FF FF 48 8B 41 08 48 85 C0 0F 84 ? ? ? ?
+client_sig_19 | func | 55 41 56 56 57 53 48 81 EC A0 00 00 00 48 8D AC 24 80 00 00 00 48 C7 45 18 FE FF FF FF 44 88 C3 48 89 D7
+NetworkItemStackDescriptor::NetworkItemStackDescriptor | func | 55 56 57 53 48 83 EC 68 48 8D 6C 24 60 48 C7 45 00 FE FF FF FF 48 89 D6 48 89 CB 0F B6 7A 22
+client_sig_21 | inside | 48 8D 05 ? ? ? ? 49 89 06 48 83 C3 08 0F 57 C0 41 0F 11 46 08 49 C7 46 18 00 00 00 00
+client_sig_22 | inside | 48 8D 05 ? ? ? ? 48 89 01 48 83 C1 08 48 8B 46 08 4C 8B 40 08 48 89 CA E8 ? ? ? ? 48 8B 4E 08 BA 70 00 00 00 E8 ? ? ? ?
+ScreenView::setupAndRender | call | E8 ? ? ? ? 90 48 8B 4B 20 48 85 C9 74 11 48 8B 01 48 8B 40 10
+LevelRenderer::renderLevel | call | E8 ? ? ? ? 31 FF 48 8B 86 88 01 00 00
+ClientInstanceScreenModel::sendChatMessage | func | 55 41 57 41 56 41 55 41 54 56 57 53 48 81 EC 28 03 00 00 48 8D AC 24 80 00 00 00 48 C7 85 A0 02 00 00 FE FF FF FF 48 89 95 88 02 00 00
+MultiPlayerLevel::tick | func | 55 56 57 53 48 81 EC D8 00 00 00 48 8D AC 24 80 00 00 00 44 0F 29 6D 40
+client_sig_27 | func | 55 41 57 41 56 41 55 41 54 56 57 53 48 81 EC B8 00 00 00 48 8D AC 24 80 00 00 00 0F 29 75 20 48 C7 45 18 FE FF FF FF 48 89 D7 48 89 CE 80 B9 DD 02 00 00 00
+ContainerScreenController_hooked | call | E8 ? ? ? ? 09 D8 0B 86 88 12 00 00
+onMove_hooked | func | 56 57 48 83 EC 28 48 89 D6 48 8B 49 08
+client_sig_30 | func | 55 41 57 41 56 41 55 41 54 56 57 53 48 83 EC 28 48 8D 6C 24 20 48 C7 45 00 FE FF FF FF 48 89 D6 8B 05 ? ? ? ?
+client_sig_33 | func | 48 89 D0 41 0F 10 00 0F 11 02 F3 0F 10 05 ? ? ? ?
+client_sig_34 | func | 48 89 D0 41 0F 10 00 0F 11 02 C3 CC
+Dimension::getTimeOfDay | func | 48 63 C2 48 69 C8 F1 19 76 05 48 89 CA 48 C1 EA 3F 48 C1 F9 29 01 D1 69 C9 C0 5D 00 00 29 C8 F3 0F 2A C0 F3 0F 58 C2
+client_sig_36 | func | 55 56 57 53 48 83 EC 78 48 8D 6C 24 70 48 C7 45 00 FE FF FF FF 48 89 D3 0F 57 C0
+client_sig_38 | func | 55 41 57 41 56 41 55 41 54 56 57 53 B8 78 12 00 00 E8 ? ? ? ? 48 29 C4 48 8D AC 24 80 00 00 00 66 44 0F 7F 8D E0 11 00 00
+client_sig_39 | inside | E8 ? ? ? ? 49 81 C7 90 00 00 00 4D 39 E7 75 D0
+client_sig_40 | func | 55 41 56 56 57 53 48 81 EC C0 00 00 00 48 8D AC 24 80 00 00 00 0F 29 75 30 48 C7 45 28 FE FF FF FF 48 8B 01
+client_sig_41 | func | 56 48 83 EC 20 48 8B 8A 00 02 00 00
+client_sig_42 | func | 48 83 EC 38 48 8B 05 ? ? ? ? 48 31 E0 48 89 44 24 30 48 8B 01 48 8B 40 08 48 8D 54 24 28 41 B8 03 00 00 00
+client_sig_43 | func | 48 83 EC 38 48 8B 05 ? ? ? ? 48 31 E0 48 89 44 24 30 48 8B 01 48 8B 40 08 48 8D 54 24 28 41 B8 32 00 00 00
+client_sig_44 | func | 41 57 41 56 41 54 56 57 55 53 48 83 EC 60 0F 29 74 24 50 4C 89 CF
+client_hook_47 | func | 56 57 53 48 83 EC 40 0F 29 74 24 30 4C 89 C6 48 89 CF
+client_hook_48 | func | 55 56 57 53 48 83 EC 38 48 8D 6C 24 30 48 C7 45 00 FE FF FF FF 48 8B 51 08
+Actor_removed_hooked | func | 56 48 83 EC 20 48 8B 32 80 BE 99 02 00 00 00 0F 85 ? ? ? ?
+client_hook_50 | func | 48 83 EC 28 48 8B 01 48 8B 80 E0 06 00 00 FF 15 ? ? ? ? 31 C9 83 F8 02 0F 94 C1 8D 0C 4D 01 00 00 00
+GuiData::displayClientMessage | func | 55 41 57 41 56 41 55 41 54 56 57 53 48 81 EC A8 04 00 00 48 8D AC 24 80 00 00 00 0F 29 B5 10 04 00 00 48 C7 85 08 04 00 00 FE FF FF FF 44 89 85 A4 02 00 00
+client_sig_52 | func | 55 41 57 41 56 41 55 41 54 56 57 53 48 81 EC C8 00 00 00 48 8D AC 24 80 00 00 00 0F 29 7D 30 0F 29 75 20 48 C7 45 18 FE FF FF FF 4C 89 C6
+client_hook_53 | func | 55 41 57 41 56 41 55 41 54 56 57 53 48 81 EC 48 03 00 00 48 8D AC 24 80 00 00 00 44 0F 29 95 B0 02 00 00 44 0F 29 8D A0 02 00 00 44 0F 29 85 90 02 00 00 0F 29 BD 80 02 00 00 0F 29 B5 70 02 00 00 48 C7 85 68 02 00 00 FE FF FF FF 0F 57 C0
+LevelRenderer_caveCulling | call | E8 ? ? ? ? 90 48 8B 9F 08 11 00 00
+client_hook_56 | func | 55 41 56 56 57 53 48 81 EC 70 01 00 00 48 8D AC 24 80 00 00 00 44 0F 29 8D E0 00 00 00 44 0F 29 85 D0 00 00 00 0F 29 BD C0 00 00 00 0F 29 B5 B0 00 00 00 48 C7 85 A8 00 00 00 FE FF FF FF 48 89 CE
+client_sig_57 | func | 55 41 57 41 56 41 55 41 54 56 57 53 48 81 EC 98 01 00 00 48 8D AC 24 80 00 00 00 44 0F 29 95 00 01 00 00 44 0F 29 8D F0 00 00 00 44 0F 29 85 E0 00 00 00 0F 29 BD D0 00 00 00 0F 29 B5 C0 00 00 00 48 C7 85 B8 00 00 00 FE FF FF FF 4C 89 CB
+LocalPlayer::LocalPlayer | inside | 48 8D 05 ? ? ? ? 49 89 45 00 49 8D 8D F8 0C 00 00
+client_sig_63 | inside | 48 8D 05 ? ? ? ? 48 89 07 66 C7 87 C8 00 00 00 00 00
+client_sig_64 | inside | 48 8D 05 ? ? ? ? 49 89 07 8B 06 41 89 47 38
+client_sig_66 | func | 55 56 57 53 48 83 EC 78 48 8D 6C 24 70 48 C7 45 00 FE FF FF FF 48 8B 71 08 48 85 F6
+Mouse_inputPump | func | 55 41 57 41 56 41 55 41 54 56 57 53 48 81 EC D8 02 00 00 48 8D AC 24 80 00 00 00 44 0F 29 AD 40 02 00 00
+client_sig_70 | inside | 48 8D 05 ? ? ? ? 48 89 01 48 89 51 08 4C 89 41 10 48 8B 02
+client_sig_71 | func | 41 57 41 56 41 55 41 54 56 57 55 53 48 81 EC D8 00 00 00 44 0F 29 94 24 C0 00 00 00 44 0F 29 8C 24 B0 00 00 00 44 0F 29 84 24 A0 00 00 00 0F 29 BC 24 90 00 00 00 0F 29 B4 24 80 00 00 00 4C 89 C6
+client_hook_74 | func | 49 8B 41 08 48 85 C0 74 53 48 8B 00
+BlockTessellator::tessellateInWorld | func | 41 57 41 56 41 55 41 54 56 57 55 53 48 81 EC A8 00 00 00 0F 29 B4 24 90 00 00 00 4C 89 CF
+BlockTessellator_secondary | func | 41 57 41 56 41 55 41 54 56 57 53 48 83 EC 60 0F 29 74 24 50 4C 89 CF
+BlockTessellator::tessellateBlockInWorld | func | 41 57 41 56 41 55 41 54 56 57 55 53 48 81 EC B8 00 00 00 4D 89 CE 4C 89 C6 48 89 D7
+RenderChunkGeometry::updateVisibility | func | 56 57 48 83 EC 38 48 89 CE 48 C7 44 24 20 00 00 00 00
+movement_physics | func | 48 83 EC 48 41 F6 40 60 30 75 06 41 F6 00 20
+client_sig_82 | func | 56 57 53 48 83 EC 60 44 0F 29 44 24 50 0F 29 7C 24 40 0F 29 74 24 30 44 89 C3 0F 28 F1
+gamma_override_hooked | func | 48 83 EC 28 41 0F B6 40 08 48 83 F8 08
+MinecraftGame::onTick | func | 55 41 57 41 56 41 55 41 54 56 57 53 48 81 EC 38 01 00 00 48 8D AC 24 80 00 00 00 48 C7 85 B0 00 00 00 FE FF FF FF 48 89 CE 8B 05 ? ? ? ?
+client_sig_87 | func | 55 41 57 41 56 56 57 53 48 81 EC C8 00 00 00 48 8D AC 24 80 00 00 00 48 C7 45 40 FE FF FF FF 48 89 CF 48 8D B1 70 FF FF FF
+client_sig_88 | inside | 4C 89 3D C7 98 0A 13 4D 85 FF 74 57
+client_sig_89 | func | 55 41 57 41 56 41 54 56 57 53 48 81 EC 60 02 00 00 48 8D AC 24 80 00 00 00 48 C7 85 D8 01 00 00 FE FF FF FF 48 89 D7 48 89 CE 8B 02
+client_sig_90 | func | 55 41 57 41 56 41 55 41 54 56 57 53 48 83 EC 58 48 8D 6C 24 50 0F 29 75 F0 48 C7 45 E8 FE FF FF FF 44 89 C3
+client_sig_96 | func | 55 41 57 41 56 56 57 53 48 81 EC D8 01 00 00 48 8D AC 24 80 00 00 00 48 C7 85 50 01 00 00 FE FF FF FF 85 D2
+client_sig_100 | func | 55 41 57 41 56 41 55 41 54 56 57 53 48 81 EC 58 01 00 00 48 8D AC 24 80 00 00 00 48 C7 85 D0 00 00 00 FE FF FF FF 44 89 CE
+ContainerScreenController::_getItemStack | call | E8 ? ? ? ? 90 4C 8B 87 C0 12 00 00 48 89 F1 48 89 C2 E8 ? ? ? ? 90 8B 48 10 89 4D 30 F3 0F 6F 00
+client_sig_102 | inside | 48 8D 0D ? ? ? ? 48 89 4C 24 50 88 5C 24 28 C6 44 24 58 00 48 C7 44 24 48 00 00 00 00 C6 44 24 40 00 C6 44 24 38 00 C7 44 24 30 C8 00 00 00 C6 44 24 20 00 48 8D 54 24 78 4C 89 F1
+client_sig_103 | inside | F3 45 0F 11 4C 24 30 F3 45 0F 11 4C 24 34
+client_sig_107 | inside | 0F 28 74 24 60 0F 28 7C 24 70 44 0F 28 84 24 80 00 00 00 44 0F 28 8C 24 90 00 00 00 44 0F 28 94 24 A0 00 00 00 44 0F 28 9C 24 B0 00 00 00 44 0F 28 A4 24 C0 00 00 00 44 0F 28 AC 24 D0 00 00 00 44 0F 28 B4 24 E0 00 00 00 44 0F 28 BC 24 F0 00 00 00 48 81 C4 08 01 00 00 5B 5D 5F 5E 41 5C 41 5D 41 5E 41 5F C3 CC
+client_sig_108 | inside | 0F 10 05 ? ? ? ? 0F 11 00 C6 40 10 01 C6 85 48 01 00 00 00
+client_sig_109 | inside | 75 09 0F 10 05 ? ? ? ? EB 07 0F 28 05 ? ? ? ?
+client_sig_116 | inside | E8 ? ? ? ? 83 F8 02 0F 94 C1 80 F1 03
+client_sig_117 | inside | 83 E1 01 88 48 55 75 70 E9 ? ? ? ?
+client_sig_118 | func | 56 48 83 EC 20 48 89 CE 81 FA 70 01 00 00
+Mouse::next | inside | 8B 0D ? ? ? ? FF C1 48 8B 15 ? ? ? ? 48 8B 05 ? ? ? ? 48 29 C2 48 C1 EA 02 69 D2 CD CC CC CC 39 D1 4C 8B 4C 24 48
+Freecam_cameraWrite | inside | F3 0F 10 43 48 F3 0F 11 47 48 F3 0F 10 43 4C
+LocateCommand_destinationHeight | func | 55 41 57 41 56 41 55 41 54 56 57 53 48 81 EC A8 00 00 00 48 8D AC 24 80 00 00 00 48 C7 45 20 FE FF FF FF 48 89 D7 48 89 CE 48 8B 89 D8 01 00 00
+client_sig_124 | func | 41 57 41 56 41 55 41 54 56 57 55 53 48 83 EC 48 4C 89 CB 4C 89 C7
+BiomeSourceUtil::locateBiome | func | 55 41 57 41 56 41 55 41 54 56 57 53 48 81 EC A8 01 00 00 48 8D AC 24 80 00 00 00 44 0F 29 85 10 01 00 00 0F 29 BD 00 01 00 00 0F 29 B5 F0 00 00 00 48 C7 85 E8 00 00 00 FE FF FF FF 4D 89 CF
+LocateCommand_biomePredicate | inside | 48 8D 35 ? ? ? ? 48 89 B5 00 01 00 00 66 89 85 08 01 00 00
+client_sig_127 | func | 41 57 41 56 41 55 41 54 56 57 55 53 48 83 EC 48 4C 89 C6 48 89 D7 48 89 CB 48 8B 05 ? ? ? ? 48 31 E0 48 89 44 24 40 48 8B 41 58

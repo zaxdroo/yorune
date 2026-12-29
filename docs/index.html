@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Yorune, a client for Minecraft Bedrock</title>
+<meta name="description" content="A free client for Minecraft Bedrock 26.71 on Windows. 140 modules, one menu and a sleepy cat.">
+<meta property="og:title" content="Yorune, a client for Minecraft Bedrock">
+<meta property="og:description" content="140 modules, one menu and a sleepy cat. Free and open.">
+<meta property="og:image" content="https://zaxslikesu456-ship-it.github.io/yorune/assets/social.png">
+<meta property="og:url" content="https://zaxslikesu456-ship-it.github.io/yorune/">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="assets/icon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=M+PLUS+Rounded+1c:wght@500;800;900&display=swap">
+<link rel="stylesheet" href="assets/art.css">
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="top wrap">
+  <a class="mark" href="#main" aria-label="Yorune, top of page"><span class="wordmark"></span></a>
+  <nav aria-label="Main">
+    <a href="#modules">Modules</a>
+    <a href="#menu">Menu</a>
+    <a href="#install">Install</a>
+    <a href="https://github.com/zaxslikesu456-ship-it/yorune">Source</a>
+  </nav>
+  <a class="btn small" href="#install">Download</a>
+</header>
+
+<main id="main">
+  <section class="hero">
+    <div class="wrap">
+      <h1><span class="wordmark" role="img" aria-label="Yorune"></span></h1>
+      <div class="hero-row">
+        <div class="pitch">
+          <p class="lead">A free client for Minecraft Bedrock. 140 modules, one menu, and a cat who sleeps through most of it.</p>
+          <a class="btn" href="download/Yorune-26.71.zip" download>Download for Windows</a>
+          <p class="fine">Minecraft 26.71 · <span data-size>12.9 MB</span> zip</p>
+        </div>
+        <button class="cat lounge" id="poke" type="button" aria-label="Poke the cat">
+          <i class="edge"></i><i class="tint"></i><img src="assets/lounge.webp" width="1300" height="684" alt="">
+          <span class="bubble" id="bubble" role="status"></span>
+        </button>
+      </div>
+    </div>
+  </section>
+
+  <section class="manga wrap" id="modules" aria-label="What the modules do">
+    <article class="panel fight">
+      <div class="words">
+        <h2>Win the fight</h2>
+        <dl>
+          <div><dt>Criticals</dt><dd>Lands hits while you fall, so they crit.</dd></div>
+          <div><dt>WTap</dt><dd>Re-sprints between hits for more knockback.</dd></div>
+          <div><dt>JumpReset</dt><dd>Jumps when you get hit, so you fly back less.</dd></div>
+          <div><dt>SwordBot</dt><dd>Fights with a sword for you.</dd></div>
+        </dl>
+      </div>
+      <div class="cat stand"><i class="edge"></i><i class="tint"></i><img src="assets/stand.webp" width="760" height="1360" loading="lazy" alt="Yorune standing with a blocky sword over her shoulder"></div>
+    </article>
+    <article class="panel move">
+      <div class="words">
+        <h2>Get there first</h2>
+        <dl>
+          <div><dt>Scaffold</dt><dd>Builds under your feet as you walk.</dd></div>
+          <div><dt>Jetpack</dt><dd>Flies like you have a jetpack.</dd></div>
+          <div><dt>Spider</dt><dd>Climbs walls.</dd></div>
+        </dl>
+      </div>
+      <div class="cat leap"><i class="edge"></i><i class="tint"></i><img src="assets/leap.webp" width="1200" height="972" loading="lazy" alt="Yorune leaping forward with her arms out"></div>
+    </article>
+    <article class="panel see">
+      <div class="words">
+        <h2>See it coming</h2>
+        <dl>
+          <div><dt>TargetHUD</dt><dd>Shows your target's health.</dd></div>
+          <div><dt>PlayerAlert</dt><dd>Tells you when players are near.</dd></div>
+          <div><dt>StorageESP</dt><dd>Outlines chests and other storage.</dd></div>
+        </dl>
+      </div>
+      <div class="cat look"><i class="edge"></i><i class="tint"></i><img src="assets/look.webp" width="720" height="1137" loading="lazy" alt="Yorune shading her eyes and looking into the distance"></div>
+    </article>
+  </section>
+
+  <section class="menu-section" id="menu">
+    <div class="wrap">
+      <div class="head">
+        <h2>Try the menu</h2>
+        <p>Every module here is in the client. Flip a few. In the game you open this with <kbd>Insert</kbd>.</p>
+      </div>
+      <div class="menu">
+        <div class="tabs" role="group" aria-label="Category" id="tabs"></div>
+        <div class="body">
+          <div class="bar">
+            <label class="search"><span class="vh">Search modules</span>
+              <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="8.5" cy="8.5" r="5.5"/><path d="m13 13 5 5"/></svg>
+              <input id="q" type="search" placeholder="Search all…" autocomplete="off"></label>
+            <output id="count"></output>
+          </div>
+          <div class="mods" id="mods" tabindex="0" role="region" aria-label="Modules"></div>
+        </div>
+      </div>
+      <fieldset class="looks">
+        <legend>The launcher comes in eight colours. She changes to match.</legend>
+        <div id="looks"></div>
+      </fieldset>
+    </div>
+  </section>
+
+  <section class="install wrap" id="install">
+    <div class="cat box"><i class="edge"></i><i class="tint"></i><img src="assets/box.webp" width="820" height="924" loading="lazy" alt="Yorune hugging a box with a download arrow on it"></div>
+    <div class="get">
+      <h2>Take it home</h2>
+      <ol>
+        <li><b>Unzip the folder.</b> Keep the two files together.</li>
+        <li><b>Open YoruneLauncher.exe.</b> It finds the client by itself.</li>
+        <li><b>Press Launch.</b> Minecraft opens with Yorune loaded.</li>
+        <li><b>Press Insert</b> in a world to open the menu.</li>
+      </ol>
+      <a class="btn" href="download/Yorune-26.71.zip" download>Download the launcher</a>
+      <p class="fine">Version 26.71 · <span data-size>12.9 MB</span> · Windows 10 or 11, 64-bit</p>
+      <div class="notes">
+        <details><summary>Windows says it doesn't know this app</summary><p>The launcher isn't signed, so Windows may warn you the first time. Check that your zip matches the checksum below before you decide to run it.</p></details>
+        <details><summary>My Minecraft is a different version</summary><p>This build is made for 26.71. The launcher compares it with your Minecraft and tells you if they don't match.</p></details>
+        <details><summary>Will I get banned?</summary><p>On public servers, you can be. Use it in your own worlds, or on servers that allow it.</p></details>
+        <details><summary>SHA-256 checksum</summary><p><code data-sha>678f6ef6fe148bbda357e1d30b7bf0e8c953ad913e88a336e2e7aa72e054856f</code></p></details>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <div class="cat nap"><i class="edge"></i><i class="tint"></i><img src="assets/nap.webp" loading="lazy" alt="Yorune curled up asleep"></div>
+  </div>
+  <div class="ground">
+    <div class="wrap">
+      <p>A modified build of a client by Intop, marioCST, NRGJobro, White and HackerHansen, based on <a href="https://github.com/horionclient/Horion">Horion</a>. Free to share with credit, not for sale: <a href="https://creativecommons.org/licenses/by-nc/4.0/">CC BY-NC 4.0</a>. <a href="https://github.com/zaxslikesu456-ship-it/yorune">Read the source on GitHub</a>.</p>
+      <p>Not affiliated with Mojang or Microsoft.</p>
+    </div>
+  </div>
+</footer>
+<script src="assets/modules.js"></script>
+<script src="assets/main.js"></script>
+</body>
+</html>
