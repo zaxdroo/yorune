@@ -27,6 +27,8 @@ pub struct LauncherConfig {
 
     pub language: u8,   // column of lang_table: 0=English
     pub welcomed: bool, // the welcome screen has been closed once
+    /// Ask GitHub now and then whether there is a newer launcher.
+    pub check_updates: bool,
 }
 
 impl Default for LauncherConfig {
@@ -75,6 +77,7 @@ impl Default for LauncherConfig {
 
             language: 0,
             welcomed: false,
+            check_updates: true,
         }
     }
 }

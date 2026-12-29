@@ -396,6 +396,10 @@ CURRENT_NUMBERS = [
 # Null-safety guards & small ABI fixes:
 # (insn_va, expected_bytes_hex, replacement_bytes_hex, label)
 NULL_SAFETY_GUARDS = [
+    # GameMode::attack is function 15: its place, 0x78, only just fits in one byte. Same instructions, with room to grow:
+    # xchg r8,rax; push rdi; pop rcx; mov rdx,r14; mov rax,[rdi]; call [rax+0x78]
+    (0x1801B9B10, "499057594c89f2488b07ff9078000000", "GameMode::attack call with a four byte place (AutoClicker)"),
+    (0x1801C2D12, "499057594c89f2488b07ff9078000000", "GameMode::attack call with a four byte place (TriggerBot)"),
     (0x18007AA3F, "31c0c3", "Sig #0 unresolved tail jmp rax -> xor eax,eax; ret"),
     (0x1800260A2, "31c090", "Sig #9 (site B) unresolved call r15 -> xor eax,eax; nop"),
     (0x180025C80, "c3", "Sig #9 textured Mesh::renderMesh wrapper -> immediate ret"),

@@ -1,11 +1,13 @@
 use crate::builds::{scan_dll_builds, strip_verbatim, Compat, DllBuild};
 use crate::lang::{self, t, tf, Msg};
 use crate::launcher_cfg::LauncherConfig;
+use crate::self_update;
 use crate::theme::{
-    self, big_button, black, body, bold, button, card, heading, label, link, mono, pill, section_label, segmented,
+    self, accent_button, big_button, black, body, bold, button, card, heading, label, link, mono, pill, section_label, segmented,
     toggle, Art, Palette, LAUNCHER_THEMES,
 };
 use crate::ui_config::{UiConfig, EXTRA_SWATCHES, LOOK_YORUNE, PRESETS};
+use crate::updater;
 use crate::win;
 use eframe::egui::{
     self, Align2, Color32, CornerRadius, Label, Pos2, Rect, RichText, ScrollArea, Sense, Stroke, StrokeKind, UiBuilder,
@@ -25,6 +27,7 @@ enum Tab {
     Builds,
     Theme,
     Logs,
+    Updates,
     Settings,
     Credits,
 }
@@ -257,6 +260,97 @@ impl MascotAnim {
     }
 }
 
+/// The update screen: what the worker said last, and what she is doing.
+struct Update {
+    rx: mpsc::Receiver<updater::News>,
+    version: String,
+    step: Msg,
+    progress: f32,
+    /// the bar follows the progress smoothly
+    shown: f32,
+    began: Instant,
+    outcome: Option<Result<updater::Outcome, Msg>>,
+    copied: bool,
+    typist: Typist,
+}
+
+/// Her hands and eyes at the computer.
+struct Typist {
+    /// Which hand is up, and until when.
+    hand: Option<&'static str>,
+    hand_until: Instant,
+    blink_at: Instant,
+    seed: u32,
+}
+
+impl Typist {
+    fn new() -> Self {
+        let now = Instant::now();
+        Self { hand: None, hand_until: now + Duration::from_millis(250), blink_at: now + Duration::from_millis(900), seed: 0x5EED }
+    }
+
+    fn rand(&mut self, from: f32, to: f32) -> Duration {
+        self.seed = self.seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        Duration::from_secs_f32(from + (to - from) * ((self.seed >> 8) as f32 / 16_777_216.0))
+    }
+
+    /// The small pictures to lay over her this moment. She works while `face` is None.
+    fn pose(&mut self, animate: bool, face: Option<&'static str>) -> Vec<&'static str> {
+        let now = Instant::now();
+        let mut show = Vec::new();
+        if animate && face.is_none() && now >= self.hand_until {
+            // Bursts of keys, one hand then the other, with a pause to read now and then.
+            self.hand = match self.hand {
+                Some(_) if self.seed % 9 == 0 => None,
+                Some("left") => Some("right"),
+                Some(_) => Some("left"),
+                None => Some(if self.seed % 2 == 0 { "left" } else { "right" }),
+            };
+            let wait = if self.hand.is_none() { self.rand(0.35, 0.8) } else { self.rand(0.09, 0.2) };
+            self.hand_until = now + wait;
+        }
+        if face.is_none() {
+            show.extend(self.hand);
+        }
+        if now >= self.blink_at + Duration::from_millis(130) {
+            self.blink_at = now + self.rand(1.6, 4.2);
+        }
+        match face {
+            Some("oops") | None if animate && now >= self.blink_at => show.push("blink"),
+            Some(f) => show.push(f),
+            None => {}
+        }
+        show
+    }
+}
+
+/// A newer launcher on GitHub: what is known about it, and how far getting it is.
+struct Newer {
+    rx: mpsc::Receiver<self_update::News>,
+    tx: mpsc::Sender<self_update::News>,
+    next_check: Instant,
+    checking: bool,
+    release: Option<self_update::Release>,
+    /// How much is downloaded, while it is.
+    progress: Option<f32>,
+    /// What GitHub said last.
+    latest: Option<self_update::Latest>,
+    note: Option<Msg>,
+    failed: bool,
+    typist: Typist,
+    /// The version whose message was closed with "Later", and when the message came up.
+    later: Option<String>,
+    since: Option<Instant>,
+}
+
+impl Newer {
+    fn new() -> Self {
+        let (tx, rx) = mpsc::channel();
+        // The window comes first.
+        Self { rx, tx, next_check: Instant::now() + Duration::from_secs(2), checking: false, release: None, progress: None, latest: None, note: None, failed: false, typist: Typist::new(), later: None, since: None }
+    }
+}
+
 struct Game {
     pid: u32,
     age: Duration,
@@ -302,6 +396,8 @@ pub struct LauncherApp {
     rx: mpsc::Receiver<WorkerMsg>,
     tx: mpsc::Sender<WorkerMsg>,
     did_auto_load: bool,
+    update: Option<Update>,
+    newer: Newer,
 }
 
 impl LauncherApp {
@@ -380,6 +476,8 @@ impl LauncherApp {
             rx,
             tx,
             did_auto_load: false,
+            update: None,
+            newer: Newer::new(),
         };
         app.log_event("Launcher initialized");
         app.reload_game_log();
@@ -744,16 +842,14 @@ const MARGIN: f32 = 40.0;
 
 /// "1.26.7101.0" -> "26.71", the way Minecraft itself shows it.
 fn short_version(v: &str) -> String {
-    let parts: Vec<&str> = v.split('.').collect();
-    match parts.as_slice() {
-        [_, major, minor, ..] => format!("{major}.{}", minor.get(..2).unwrap_or(minor)),
-        _ => v.to_owned(),
-    }
+    yorune_porter::build::shown_version(v).map_or_else(|| v.to_owned(), |(major, minor)| format!("{major}.{minor}"))
 }
 
 impl eframe::App for LauncherApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.drain_worker(ctx);
+        self.drain_update();
+        self.look_for_newer(ctx);
         self.poll_runtime();
         #[cfg(feature = "shots")]
         self.take_shots(ctx);
@@ -770,7 +866,7 @@ impl eframe::App for LauncherApp {
             theme::apply_visuals(ctx, &pal);
         }
 
-        let mascot_tab = !self.cfg.welcomed || matches!(self.tab, Tab::Launch | Tab::Credits);
+        let mascot_tab = !self.cfg.welcomed || matches!(self.tab, Tab::Launch | Tab::Credits | Tab::Updates) || self.update.is_some() && self.tab == Tab::Builds;
         let repaint_ms = if mascot_tab && self.cfg.mascot_animated {
             if self.mascot.is_active(Instant::now()) { 16 } else { 33 }
         } else if self.busy {
@@ -795,6 +891,14 @@ impl eframe::App for LauncherApp {
                 self.render_launch_tab(ui, &pal);
                 return;
             }
+            if self.tab == Tab::Builds && self.update.is_some() {
+                self.render_update(ui, &pal);
+                return;
+            }
+            if self.tab == Tab::Updates {
+                self.render_updates_tab(ui, &pal);
+                return;
+            }
             if self.tab == Tab::Credits {
                 self.render_credits_tab(ui, &pal);
                 return;
@@ -809,6 +913,8 @@ impl eframe::App for LauncherApp {
                 _ => self.render_settings_tab(&mut page, &pal),
             }
         });
+
+        self.announce_newer(ctx, &pal);
 
         let screen = ctx.screen_rect();
         let top = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::new("frame")));
@@ -846,6 +952,7 @@ impl LauncherApp {
             (Tab::Builds, "Builds"),
             (Tab::Theme, "Menu style"),
             (Tab::Logs, "Logs"),
+            (Tab::Updates, "Updates"),
             (Tab::Settings, "Settings"),
             (Tab::Credits, "Credits"),
         ] {
@@ -854,16 +961,30 @@ impl LauncherApp {
             }
             let on = self.tab == tab;
             let word = t(name);
-            let w = ui.painter().layout_no_wrap(word.to_owned(), bold(14.5), pal.ink).size().x + 24.0;
+            let new = tab == Tab::Updates && self.newer.release.is_some();
+            let w = ui.painter().layout_no_wrap(word.to_owned(), bold(14.5), pal.ink).size().x + 24.0 + if new { 14.0 } else { 0.0 };
             let r = Rect::from_min_size(Pos2::new(x, cy - 16.0), Vec2::new(w, 32.0));
             let resp = ui.interact(r, ui.id().with(name), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
             let cr = pal.cr(16.0);
             if on {
                 ui.painter().rect_filled(r, cr, pal.ink);
+            } else if new {
+                // a newer launcher is waiting: the tab lights up until it is opened
+                ui.painter().rect(r, cr, pal.accent, Stroke::new((pal.line + 0.3).max(1.8), pal.ink), StrokeKind::Inside);
             } else if resp.hovered() {
                 ui.painter().rect_filled(r, cr, pal.paper_deep);
             }
-            ui.painter().text(r.center(), Align2::CENTER_CENTER, word, bold(14.5), if on { pal.paper } else { pal.ink });
+            let fg = if on { pal.paper } else if new { pal.accent_fg } else { pal.ink };
+            let mid = r.center() - Vec2::new(if new { 7.0 } else { 0.0 }, 0.0);
+            ui.painter().text(mid, Align2::CENTER_CENTER, word, bold(14.5), fg);
+            if new {
+                let hop = if self.cfg.mascot_animated { (ctx.input(|i| i.time) * 3.2).sin() as f32 * 1.4 } else { 0.0 };
+                let tip = Pos2::new(r.right() - 15.0, r.center().y + 4.0 + hop);
+                for from in [Vec2::new(0.0, -8.5), Vec2::new(-3.8, -3.8), Vec2::new(3.8, -3.8)] {
+                    ui.painter().line_segment([tip + from, tip], Stroke::new(2.0_f32, fg));
+                }
+                ctx.request_repaint_after(Duration::from_millis(50));
+            }
             if resp.clicked() {
                 self.tab = tab;
             }
@@ -895,12 +1016,227 @@ impl LauncherApp {
         }
     }
 
+    /// Asks GitHub every half hour while the launcher is open, and handles the answers.
+    fn look_for_newer(&mut self, ctx: &egui::Context) {
+        while let Ok(news) = self.newer.rx.try_recv() {
+            match news {
+                self_update::News::Checked(result) => {
+                    self.newer.checking = false;
+                    self.newer.failed = result.is_err();
+                    match result {
+                        Ok(latest) => {
+                            if let Some(r) = latest.newer.as_ref().filter(|r| self.newer.release.as_ref() != Some(r)) {
+                                self.log_event(format!("Launcher {} is available (this is {})", r.version, self_update::version()));
+                                self.mascot.trigger_happy(1.2, 4, false, self.cfg.mascot_sparkles);
+                            }
+                            if latest.newer.as_ref().map(|r| &r.version) != self.newer.release.as_ref().map(|r| &r.version) {
+                                self.newer.since = None; // a new message for a new version
+                            }
+                            self.newer.release = latest.newer.clone();
+                            self.newer.latest = Some(latest);
+                            self.newer.note = None;
+                        }
+                        Err(e) => {
+                            self.newer.note = Some(Msg::new("Couldn't reach GitHub"));
+                            self.log_event(format!("Looking for a newer launcher: {e}"));
+                        }
+                    }
+                }
+                self_update::News::Progress(p) => self.newer.progress = Some(p),
+                self_update::News::Installed(client) => {
+                    self.log_event("New launcher in place, restarting");
+                    self.cfg.selected_dll = Some(client.to_string_lossy().into_owned());
+                    self.cfg.save();
+                    match win::restart() {
+                        Ok(()) => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+                        Err(e) => self.newer_failed(Msg::raw(e)),
+                    }
+                }
+                self_update::News::Failed(why) => self.newer_failed(why),
+            }
+        }
+        let quiet = !self.busy && self.newer.progress.is_none() && self.update.as_ref().is_none_or(|u| u.outcome.is_some());
+        if self.cfg.check_updates && self.cfg.welcomed && quiet && !self.newer.checking && Instant::now() >= self.newer.next_check {
+            self.check_newer(ctx);
+        }
+    }
+
+    fn check_newer(&mut self, ctx: &egui::Context) {
+        self.newer.checking = true;
+        self.newer.next_check = Instant::now() + Duration::from_secs(30 * 60);
+        let wake = ctx.clone();
+        self_update::check(self.newer.tx.clone(), move || wake.request_repaint());
+    }
+
+    fn newer_failed(&mut self, why: Msg) {
+        self.log_event(format!("Launcher update: {}", why.english()));
+        self.newer.progress = None;
+        self.newer.note = Some(why);
+        self.newer.failed = true;
+        self.tab = Tab::Updates; // where the message is
+    }
+
+    fn get_newer(&mut self, ctx: &egui::Context, release: self_update::Release) {
+        self.log_event(format!("Getting launcher {}", release.version));
+        self.newer.progress = Some(0.0);
+        self.newer.failed = false;
+        self.newer.note = None;
+        self.tab = Tab::Updates;
+        let wake = ctx.clone();
+        self_update::install(release, self.newer.tx.clone(), move || wake.request_repaint());
+    }
+
+    /// Comes up by itself, on any page, when a new launcher was released.
+    fn announce_newer(&mut self, ctx: &egui::Context, pal: &Palette) {
+        let Some(release) = self.newer.release.clone() else { return };
+        let closed = self.newer.later.as_ref() == Some(&release.version);
+        let working = self.update.as_ref().is_some_and(|u| u.outcome.is_none());
+        if closed || working || self.tab == Tab::Updates || !self.cfg.welcomed || self.newer.progress.is_some() || self.busy {
+            return;
+        }
+        let since = *self.newer.since.get_or_insert_with(Instant::now);
+        // slides up from the bottom edge
+        let come = if self.cfg.mascot_animated { (since.elapsed().as_secs_f32() / 0.35).min(1.0) } else { 1.0 };
+        let come = 1.0 - (1.0 - come).powi(3);
+        if come < 1.0 {
+            ctx.request_repaint();
+        }
+        let screen = ctx.screen_rect();
+        let size = Vec2::new((screen.width() - 80.0).min(560.0), 64.0);
+        let at = Pos2::new(screen.center().x - size.x / 2.0, screen.bottom() - (size.y + 22.0) * come);
+        let (mut get, mut later) = (false, false);
+        egui::Area::new(egui::Id::new("announce")).fixed_pos(at).order(egui::Order::Foreground).show(ctx, |ui| {
+            let (r, _) = ui.allocate_exact_size(size, Sense::hover());
+            let cr = pal.cr(20.0);
+            let line = Stroke::new((pal.line + 0.8).max(2.4), pal.ink);
+            ui.painter().rect_filled(r.translate(Vec2::new(0.0, 5.0)), cr, pal.ink);
+            ui.painter().rect(r, cr, pal.accent, line, StrokeKind::Inside);
+            let icon = Rect::from_center_size(Pos2::new(r.left() + 36.0, r.center().y), Vec2::splat(42.0));
+            theme::image(ui.painter(), &self.art.icon, icon);
+            let mut row = ui.new_child(UiBuilder::new().max_rect(Rect::from_min_max(Pos2::new(r.left() + 68.0, r.top()), Pos2::new(r.right() - 16.0, r.bottom()))));
+            row.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.spacing_mut().item_spacing.x = 10.0;
+                later = button(ui, pal, "Later", true).clicked();
+                get = button(ui, pal, "Get it", true).clicked();
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    ui.add(Label::new(RichText::new(tf("Yorune {} is out!", &[&release.version])).font(black(18.0)).color(pal.accent_fg)).truncate());
+                });
+            });
+        });
+        if get {
+            self.get_newer(ctx, release);
+        } else if later {
+            self.newer.later = Some(release.version);
+        }
+    }
+
+    /// The Updates page: which launcher this is, which is the newest, what is new in it, and the button to get it.
+    fn render_updates_tab(&mut self, ui: &mut egui::Ui, pal: &Palette) {
+        let area = ui.max_rect();
+        let ctx = ui.ctx().clone();
+        let animate = self.cfg.mascot_animated;
+        if self.newer.latest.is_none() && self.newer.note.is_none() && !self.newer.checking {
+            self.check_newer(&ctx); // opened before the first look
+        }
+        let getting = self.newer.progress;
+        let release = self.newer.release.clone();
+
+        // ---- she sits at the bottom right, and types while the download runs
+        let desk_w = (area.width() * 0.44).min((area.height() - 90.0) * 1.27);
+        let mood = if getting.is_some() { None } else if self.newer.failed { Some("oops") } else { Some("happy") };
+        let pose = self.newer.typist.pose(animate, mood);
+        let art = self.art.desk(&ctx, pal.accent_rgb);
+        let size = Vec2::new(desk_w, desk_w * art.size.y / art.size.x);
+        let floor = area.bottom() - 26.0;
+        let spot = Rect::from_min_size(Pos2::new(area.right() - MARGIN - size.x + 6.0, floor - size.y), size);
+        if self.cfg.show_halftone {
+            theme::halftone(ui.painter(), area, pal, 0.6 * self.cfg.halftone_strength);
+        }
+        if pal.is_dark {
+            let card = Rect::from_min_max(spot.min - Vec2::new(8.0, 26.0), spot.max + Vec2::new(8.0, 0.0));
+            ui.painter().rect(card, pal.cr(24.0), Color32::from_rgb(0xF1, 0xEC, 0xE0), Stroke::new(2.0_f32, pal.ink), StrokeKind::Outside);
+        }
+        art.paint(ui.painter(), spot, &pose);
+
+        // ---- words on the left
+        let col = Rect::from_min_max(area.min + Vec2::new(MARGIN, 16.0), Pos2::new(spot.left() - 26.0, area.bottom() - 18.0));
+        let mut child = ui.new_child(UiBuilder::new().max_rect(col));
+        let ui = &mut child;
+        ui.spacing_mut().item_spacing.y = 6.0;
+        let text = |ui: &mut egui::Ui, s: String, font: egui::FontId, c: Color32| {
+            ui.add(Label::new(RichText::new(s).font(font).color(c)).wrap());
+        };
+        let title = match (&release, &self.newer.latest) {
+            (Some(r), _) => tf("Version {} is ready", &[&r.version]),
+            (None, Some(_)) => t("You have the newest version").to_owned(),
+            (None, None) if self.newer.checking => t("Checking...").to_owned(),
+            _ => t("Couldn't reach GitHub").to_owned(),
+        };
+        text(ui, title, black(28.0), pal.ink);
+        text(ui, tf("This is version {}", &[&self_update::version()]), bold(15.0), pal.ink_soft);
+        ui.add_space(6.0);
+
+        let wide = Vec2::new(col.width().min(420.0), 60.0);
+        if let Some(p) = getting {
+            let (r, _) = ui.allocate_exact_size(wide, Sense::hover());
+            let cr = pal.cr(18.0);
+            ui.painter().rect_filled(r, cr, pal.paper_deep);
+            let fill = Rect::from_min_size(r.min, Vec2::new((r.width() * p).max(30.0), r.height()));
+            ui.painter().rect_filled(fill, cr, pal.accent);
+            ui.painter().rect_stroke(r, cr, Stroke::new((pal.line + 0.5).max(2.0), pal.ink), StrokeKind::Inside);
+            let word = if p >= 1.0 { t("Restarting...").to_owned() } else { format!("{:.0}%", p * 100.0) };
+            ui.painter().text(r.center(), Align2::CENTER_CENTER, word, black(22.0), if p > 0.55 { pal.accent_fg } else { pal.ink });
+        } else if let Some(r) = release {
+            if big_button(ui, pal, &tf("Get {}", &[&r.version]), wide, !self.busy).clicked() {
+                self.get_newer(&ctx, r);
+            }
+            text(ui, t("It replaces this launcher and your client, then restarts.").to_owned(), body(13.5), pal.ink_soft);
+        }
+        ui.horizontal(|ui| {
+            if getting.is_none() && button(ui, pal, "Check now", !self.newer.checking).clicked() {
+                self.check_newer(&ctx);
+            }
+            if let Some(note) = self.newer.note.as_ref().filter(|_| self.newer.failed) {
+                ui.add(Label::new(RichText::new(note.shown()).font(bold(14.0)).color(pal.status_err)).wrap());
+            }
+        });
+
+        if let Some(latest) = self.newer.latest.as_ref().filter(|l| !l.notes.is_empty()) {
+            ui.add_space(8.0);
+            section_label(ui, pal, &tf("WHAT'S NEW IN {}", &[&latest.version]));
+            let left = (ui.available_height() - 40.0).max(80.0);
+            ScrollArea::vertical().id_salt("notes").max_height(left).auto_shrink([false, true]).show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 5.0;
+                for line in &latest.notes {
+                    if line.is_empty() {
+                        ui.add_space(3.0);
+                    } else if line.starts_with('#') {
+                        text(ui, line.trim_start_matches('#').trim().to_owned(), bold(16.0), pal.ink);
+                    } else if let Some(point) = line.strip_prefix("- ") {
+                        text(ui, format!("·  {point}"), body(14.5), pal.ink);
+                    } else {
+                        text(ui, line.clone(), body(14.5), pal.ink);
+                    }
+                }
+            });
+        }
+        ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
+            ui.horizontal(|ui| {
+                if toggle(ui, pal, &mut self.cfg.check_updates) {
+                    self.cfg.save();
+                }
+                ui.label(RichText::new(t("Look for new versions while the launcher is open")).font(body(14.0)).color(pal.ink));
+            });
+        });
+    }
+
     fn compat_text(&self, b: &DllBuild, pal: &Palette) -> (String, Color32) {
         if !b.pe_valid {
             return (t("This file is damaged or isn't a client").to_owned(), pal.status_err);
         }
         let mine = self.mc_version.as_deref().map(short_version);
         match (b.compat_against(self.mc_version.as_deref()), mine) {
+            (Compat::Match, Some(v)) if b.made_here => (tf("Made by the updater for {}, not tested", &[&v]), pal.status_warn),
             (Compat::Match, Some(v)) => (tf("Made for your Minecraft, {}", &[&v]), pal.status_ok),
             (Compat::Mismatch(made), Some(v)) => (tf("Made for {}, but you have {}", &[&made, &v]), pal.status_warn),
             (Compat::Base, _) => (t("Original file, not patched for your Minecraft").to_owned(), pal.status_warn),
@@ -1235,6 +1571,14 @@ impl LauncherApp {
             }
         } else if self.dll_loaded {
             big_button(ui, pal, "Loaded", size, false);
+        } else if self.needs_update() {
+            let v = self.mc_version.as_deref().map(short_version).unwrap_or_default();
+            let r = big_button(ui, pal, &tf("Update for {}", &[&v]), size, true);
+            over_launch = r.hovered();
+            if r.clicked() {
+                self.tab = Tab::Builds;
+                self.start_update(&ctx);
+            }
         } else {
             let count = self.chosen().len();
             let label = match (several, self.mc_pid.is_some()) {
@@ -1291,6 +1635,223 @@ impl LauncherApp {
         }
     }
 
+    /// The client to start an update from: the chosen one if it can be updated, or another that can.
+    fn update_source(&self) -> Option<PathBuf> {
+        let chosen = self.selected_build().filter(|b| b.has_clues);
+        chosen.or_else(|| self.builds.iter().find(|b| b.has_clues)).map(|b| b.path.clone())
+    }
+
+    fn needs_update(&self) -> bool {
+        let mine = self.mc_version.as_deref();
+        self.selected_build().is_some_and(|b| matches!(b.compat_against(mine), Compat::Mismatch(_))) && self.update_source().is_some()
+    }
+
+    fn start_update(&mut self, ctx: &egui::Context) {
+        let (Some(from), None) = (self.update_source(), &self.update) else { return };
+        let (tx, rx) = mpsc::channel();
+        let now = Instant::now();
+        let version = self.mc_version.as_deref().map(short_version).unwrap_or_default();
+        self.log_event(format!("Updating for Minecraft {version} from {}", from.display()));
+        self.update = Some(Update {
+            rx,
+            version,
+            step: Msg::new("Opening the game file"),
+            progress: 0.0,
+            shown: 0.0,
+            began: now,
+            outcome: None,
+            copied: false,
+            typist: Typist::new(),
+        });
+        let wake = ctx.clone();
+        updater::start(from, self.mc_version.clone(), tx, move || wake.request_repaint());
+    }
+
+    fn drain_update(&mut self) {
+        let mut finished = None;
+        if let Some(u) = &mut self.update {
+            while let Ok(news) = u.rx.try_recv() {
+                match news {
+                    updater::News::Step(s) => u.step = s,
+                    updater::News::Progress(p) => u.progress = u.progress.max(p),
+                    updater::News::Done(o) => {
+                        finished = Some(match (&o.file, o.blocked.is_empty()) {
+                            (_, false) => format!("Could not update for {}: {} needed things not found", o.version, o.blocked.len()),
+                            (None, _) => format!("The client already fits Minecraft {}", o.version),
+                            (Some(f), _) => format!("Made {} ({} of {} found, {} moved, off: {})", f.display(), o.found, o.total, o.moved, o.off.join(", ")),
+                        });
+                        u.outcome = Some(Ok(*o));
+                    }
+                    updater::News::Failed(why) => {
+                        finished = Some(format!("Update failed: {}", why.english()));
+                        u.outcome = Some(Err(why));
+                    }
+                }
+            }
+        }
+        if let Some(line) = finished {
+            self.log_event(line);
+            if let Some(dir) = updater::folder().filter(|d| d.is_dir()) {
+                let dir = dir.to_string_lossy().into_owned();
+                if !self.cfg.scan_dirs.iter().any(|d| d.eq_ignore_ascii_case(&dir)) {
+                    self.cfg.scan_dirs.push(dir);
+                    self.cfg.save();
+                }
+            }
+            self.refresh_builds();
+        }
+    }
+
+    /// Her at the computer while the client is updated, and what came of it.
+    fn render_update(&mut self, ui: &mut egui::Ui, pal: &Palette) {
+        let area = ui.max_rect();
+        let ctx = ui.ctx().clone();
+        let animate = self.cfg.mascot_animated;
+        let Some(u) = &mut self.update else { return };
+        let dt = ctx.input(|i| i.stable_dt).min(0.1);
+        u.shown += (u.progress - u.shown) * (dt * 9.0).min(1.0);
+        if u.outcome.is_some() {
+            u.shown = u.progress;
+        }
+
+        // ---- she sits at the bottom left, on a line that runs across the window
+        let desk_w = (area.width() * 0.5).min((area.height() - 60.0) * 1.27);
+        let face = match &u.outcome {
+            Some(Ok(o)) if o.blocked.is_empty() => Some("happy"),
+            Some(_) => Some("oops"),
+            None => None,
+        };
+        let pose = u.typist.pose(animate, face);
+        let art = self.art.desk(&ctx, pal.accent_rgb);
+        let size = Vec2::new(desk_w, desk_w * art.size.y / art.size.x);
+        let floor = area.bottom() - 26.0;
+        let spot = Rect::from_min_size(Pos2::new(area.left() + MARGIN - 6.0, floor - size.y), size);
+        if self.cfg.show_halftone {
+            theme::halftone(ui.painter(), area, pal, 0.6 * self.cfg.halftone_strength);
+        }
+        if pal.is_dark {
+            // her black hair needs something light behind it
+            let card = Rect::from_min_max(spot.min - Vec2::new(8.0, 26.0), spot.max + Vec2::new(8.0, 0.0));
+            ui.painter().rect(card, pal.cr(24.0), Color32::from_rgb(0xF1, 0xEC, 0xE0), Stroke::new(2.0_f32, pal.ink), StrokeKind::Outside);
+        }
+        art.paint(ui.painter(), spot, &pose);
+
+        // ---- words on the right
+        let col = Rect::from_min_max(Pos2::new(spot.right() + 34.0, area.top() + 34.0), Pos2::new(area.right() - MARGIN, floor));
+        let mut child = ui.new_child(UiBuilder::new().max_rect(col));
+        let ui = &mut child;
+        ui.spacing_mut().item_spacing.y = 6.0;
+        let text = |ui: &mut egui::Ui, s: String, font: egui::FontId, c: Color32| {
+            ui.add(Label::new(RichText::new(s).font(font).color(c)).wrap());
+        };
+        let (mut close, mut use_file, mut copy) = (false, None, None);
+        match &u.outcome {
+            None => {
+                ui.add_space((col.height() * 0.24).min(120.0));
+                text(ui, t("Updating Yorune").to_owned(), black(30.0), pal.ink);
+                text(ui, tf("For Minecraft {}", &[&u.version]), bold(16.0), pal.ink_soft);
+                ui.add_space(20.0);
+                let percent = (u.shown * 100.0).round().clamp(0.0, 100.0);
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(format!("{percent:.0}%")).font(black(44.0)).color(pal.ink));
+                });
+                let (r, _) = ui.allocate_exact_size(Vec2::new(col.width(), 26.0), Sense::hover());
+                let cr = pal.cr(13.0);
+                ui.painter().rect_filled(r, cr, pal.paper_deep);
+                let fill = Rect::from_min_size(r.min, Vec2::new((r.width() * u.shown).max(18.0), r.height()));
+                ui.painter().rect_filled(fill, cr, pal.accent);
+                ui.painter().rect_stroke(r, cr, Stroke::new((pal.line + 0.5).max(2.0), pal.ink), StrokeKind::Inside);
+                ui.add_space(6.0);
+                text(ui, u.step.shown(), bold(16.0), pal.ink);
+                let gone = u.began.elapsed().as_secs_f32();
+                let left = if u.progress >= 0.93 {
+                    t("Almost done").to_owned()
+                } else if gone < 0.6 || u.progress < 0.06 {
+                    t("Working out the time...").to_owned()
+                } else {
+                    tf("About {} s left", &[&((gone / u.progress * (1.0 - u.progress)).ceil().max(1.0) as u32)])
+                };
+                text(ui, left, body(15.0), pal.ink_soft);
+            }
+            Some(Err(why)) => {
+                ui.add_space((col.height() * 0.24).min(120.0));
+                text(ui, t("Couldn't update by itself").to_owned(), black(28.0), pal.ink);
+                text(ui, why.shown(), body(16.0), pal.ink);
+                ui.add_space(14.0);
+                close = button(ui, pal, "Back", true).clicked();
+            }
+            Some(Ok(o)) if !o.blocked.is_empty() => {
+                text(ui, t("Couldn't update by itself").to_owned(), black(28.0), pal.ink);
+                text(ui, tf("Too much changed in Minecraft {}. The client can't run without these:", &[&o.version]), body(15.0), pal.ink);
+                ui.add_space(4.0);
+                for b in o.blocked.iter().take(9) {
+                    text(ui, format!("·  {b}"), bold(14.0), pal.ink);
+                }
+                if o.blocked.len() > 9 {
+                    text(ui, tf("and {} more", &[&(o.blocked.len() - 9)]), body(14.0), pal.ink_soft);
+                }
+                ui.add_space(12.0);
+                ui.horizontal(|ui| {
+                    if accent_button(ui, pal, if u.copied { "Copied" } else { "Copy report" }, true).clicked() {
+                        copy = Some(o.report.clone());
+                    }
+                    close = button(ui, pal, "Back", true).clicked();
+                });
+            }
+            Some(Ok(o)) => {
+                let same = o.file.is_none();
+                ui.add_space((col.height() * 0.12).min(60.0));
+                let title = if same { t("Everything still fits").to_owned() } else { tf("Ready for Minecraft {}", &[&o.version]) };
+                text(ui, title, black(28.0), pal.ink);
+                if same {
+                    text(ui, tf("Your client is already right for Minecraft {}.", &[&o.version]), body(16.0), pal.ink);
+                }
+                text(ui, tf("Found {} of {}, and {} had moved", &[&o.found, &o.total, &o.moved]), bold(15.0), pal.ink_soft);
+                ui.add_space(8.0);
+                let mut off = o.off.clone();
+                if o.commands > 0 {
+                    off.push(tf("{} chat commands", &[&o.commands]));
+                }
+                if !off.is_empty() {
+                    text(ui, t("Switched off, because they weren't found:").to_owned(), body(15.0), pal.ink);
+                    ScrollArea::vertical().id_salt("off").max_height(96.0).show(ui, |ui| text(ui, off.join(", "), bold(15.0), pal.ink));
+                } else if !same {
+                    text(ui, t("Nothing had to be switched off.").to_owned(), body(15.0), pal.ink);
+                }
+                if !same {
+                    ui.add_space(4.0);
+                    text(ui, t("Nobody has tried this build yet. If the game crashes, pick your old one again.").to_owned(), body(14.0), pal.status_warn);
+                }
+                ui.add_space(12.0);
+                ui.horizontal(|ui| {
+                    if let Some(f) = &o.file {
+                        if accent_button(ui, pal, "Use it", true).clicked() {
+                            use_file = Some(f.clone());
+                        }
+                        if button(ui, pal, if u.copied { "Copied" } else { "Copy report" }, true).clicked() {
+                            copy = Some(o.report.clone());
+                        }
+                    }
+                    close = button(ui, pal, "Back", true).clicked();
+                });
+            }
+        }
+        if let Some(text) = copy {
+            ctx.copy_text(text);
+            u.copied = true;
+        }
+        if let Some(f) = use_file {
+            self.cfg.selected_dll = Some(f.to_string_lossy().into_owned());
+            self.cfg.save();
+            self.refresh_builds();
+            self.update = None;
+            self.tab = Tab::Launch;
+            self.last_poll = Instant::now() - Duration::from_secs(5);
+        } else if close {
+            self.update = None;
+        }
+    }
+
     fn render_builds_tab(&mut self, ui: &mut egui::Ui, pal: &Palette) {
         ui.horizontal(|ui| {
             heading(ui, pal, "Builds");
@@ -1299,6 +1860,16 @@ impl LauncherApp {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if button(ui, pal, "Refresh", true).clicked() {
                     self.refresh_builds();
+                }
+                if self.update_source().is_some() {
+                    if let Some(v) = self.mc_version.as_deref().map(short_version) {
+                        let fits = self.builds.iter().any(|b| b.has_clues && b.compat_against(self.mc_version.as_deref()) == Compat::Match);
+                        let label = if fits { t("Check offsets").to_owned() } else { tf("Update for {}", &[&v]) };
+                        let clicked = if fits { button(ui, pal, &label, !self.busy) } else { accent_button(ui, pal, &label, !self.busy) }.clicked();
+                        if clicked {
+                            self.start_update(ui.ctx());
+                        }
+                    }
                 }
                 if button(ui, pal, "Add folder", true).clicked() {
                     if let Some(dir) = rfd::FileDialog::new().pick_folder() {
@@ -2347,11 +2918,82 @@ impl LauncherApp {
 
 #[cfg(feature = "shots")]
 impl LauncherApp {
+    /// Pictures of the update screen: halfway, finished, refused, and finished on a dark theme.
+    fn update_shots(&mut self, step: usize) {
+        let now = Instant::now();
+        let outcome = |blocked: &[&str], off: &[&str]| updater::Outcome {
+            version: "26.72".into(), file: Some(PathBuf::from("Yorune_26_72.dll")), found: 251, total: 256, moved: 143,
+            off: off.iter().map(|s| s.to_string()).collect(), commands: off.len(), blocked: blocked.iter().map(|s| s.to_string()).collect(), report: String::new(),
+        };
+        self.tab = Tab::Builds;
+        self.cfg.welcomed = true;
+        self.cfg.launcher_theme = if step == 3 { 6 } else { 0 };
+        self.cfg.language = if step == 4 { 4 } else { 0 };
+        lang::set(self.cfg.language);
+        self.newer.release = self_update::Release::for_pictures().filter(|_| step != 8);
+        let notes = "The launcher can now update itself.\n\n## New\n- Updates for Minecraft: when your game gets a new version, the launcher can make a client for it.\n- Updates for the launcher: this page.\n- AutoClicker and TriggerBot are ready for versions where the attack has moved.";
+        self.newer.latest = Some(self_update::Latest { version: if step == 8 { "26.71.1" } else { "26.71.2" }.into(), notes: notes.lines().map(String::from).collect(), newer: None });
+        self.newer.progress = (step == 6).then_some(0.63);
+        if step >= 5 {
+            self.tab = if step == 9 { Tab::Launch } else { Tab::Updates };
+            self.cfg.launcher_theme = if step == 7 { 6 } else { 0 };
+            self.cfg.language = if step == 9 { 5 } else { 0 };
+            lang::set(self.cfg.language);
+            self.update = None;
+            return;
+        }
+        self.update = Some(Update {
+            rx: mpsc::channel().1, version: "26.72".into(), step: Msg::new("Finding what moved"), progress: 0.62, shown: 0.62,
+            began: now - Duration::from_millis(3100), copied: false,
+            typist: Typist { hand: Some("left"), hand_until: now + Duration::from_secs(9), blink_at: now + Duration::from_secs(9), seed: 1 },
+            outcome: match step {
+                0 | 4 => None,
+                2 => Some(Ok(outcome(&["LocalPlayer value +0x248", "Screen drawing", "Player::attack"], &[]))),
+                _ => Some(Ok(outcome(&[], &["AutoMine", "BlockESP"]))),
+            },
+        });
+    }
+
     fn take_shots(&mut self, ctx: &egui::Context) {
         const EACH: u64 = 45;
         let frame = ctx.cumulative_pass_nr();
         let step = (frame / EACH) as usize;
         let small = step >= 8;
+        if std::env::var_os("YORUNE_SHOTS_UPDATE").is_some() {
+            if step >= 10 {
+                std::process::exit(0);
+            }
+            self.cfg.check_updates = false;
+            self.update_shots(step);
+        } else if std::env::var_os("YORUNE_SHOTS_WAIT").is_some() {
+            // Nobody touches it: only pictures.
+            self.cfg.welcomed = true;
+            if step >= 12 {
+                std::process::exit(0);
+            }
+        } else if std::env::var_os("YORUNE_SHOTS_INSTALL").is_some() {
+            // Finds a newer launcher and gets it, as if the notice had been clicked.
+            self.cfg.welcomed = true;
+            if let (Some(r), None) = (self.newer.release.clone(), self.newer.progress) {
+                self.newer.progress = Some(0.0);
+                let wake = ctx.clone();
+                self_update::install(r, self.newer.tx.clone(), move || wake.request_repaint());
+            }
+            if let Some(line) = self.launcher_logs.last() {
+                let _ = fs::write("install.log", self.launcher_logs.join("\n") + if line.is_empty() { "" } else { "\n" });
+            }
+        } else if std::env::var_os("YORUNE_SHOTS_RUN").is_some() {
+            // The real thing, on the game file named in YORUNE_GAME: a picture every so often until it is done.
+            self.cfg.welcomed = true;
+            if self.update.is_none() && self.mc_checked {
+                self.mc_version = std::env::var("YORUNE_GAME_VERSION").ok();
+                self.tab = Tab::Builds;
+                self.start_update(ctx);
+            }
+            if self.update.as_ref().is_some_and(|u| u.outcome.is_some() && u.began.elapsed().as_secs() > 12) {
+                std::process::exit(0);
+            }
+        } else {
         let all = [Tab::Launch, Tab::Launch, Tab::Launch, Tab::Builds, Tab::Theme, Tab::Logs, Tab::Settings, Tab::Credits];
         if step >= all.len() * 2 {
             std::process::exit(0);
@@ -2359,6 +3001,7 @@ impl LauncherApp {
         self.tab = all[step % 8];
         self.cfg.welcomed = step % 8 != 0;
         self.dll_loaded = step % 8 == 2;
+        }
         if frame % EACH == 1 {
             let s = if small { Vec2::new(940.0, 600.0) } else { Vec2::new(1040.0, 640.0) };
             ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(s));

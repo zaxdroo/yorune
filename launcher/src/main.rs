@@ -6,8 +6,10 @@ mod data_dir;
 mod lang;
 mod lang_table;
 mod launcher_cfg;
+mod self_update;
 mod theme;
 mod ui_config;
+mod updater;
 mod win;
 
 fn main() -> eframe::Result<()> {

@@ -42,6 +42,16 @@
 #define OFF_ACTOR_SV        0x248u      /* StateVectorComponent* {pos[3], prevPos[3], vel[3]} */
 #define OFF_ACTOR_AABB      0x250u      /* AABBShapeComponent* {min[3], max[3], width, height} */
 #define OFF_PLAYER_SUPPLIES 0x5F8u      /* PlayerInventory* */
+/* A game number that must have room to grow: always stored in four bytes, so the updater can change it. */
+#define ROOMY(n) ({ uint32_t v_; __asm__("movl %1, %0" : "=r"(v_) : "i"(n)); v_; })
+#define OFF_CI_MINECRAFT    0x1E0u
+#define OFF_CI_SENDER       0x200u
+#define OFF_MC_REGISTRY     0x130u
+#define OFF_ACTOR_ROT       0x258u
+#define VT_SWING            0x368u
+#define VT_SPRINT           0x470u
+#define VT_ATTACK           0x78u
+#define VT_RELEASE          0x80u
 #define OFF_SUPPLIES_SLOT   0x10u       /* int32_t mSelectedSlot */
 #define OFF_SUPPLIES_INV    0xB8u       /* Inventory* (Container*) */
 #define OFF_CONT_GET_ITEM   0x38u       /* Container::getItem(int) */
@@ -1423,9 +1433,9 @@ static uint8_t *entt_find_storage(uint8_t *reg, uint32_t type_hash) {
 /* +0x48: Replaces CameraHelper (0x18004d250) */
 void *freecam_get_camera_comp(void *ci) {
     if (!ci) return (void *)g_freecam_dummy;
-    uint8_t *mc = *(uint8_t **)((uint8_t *)ci + 0x1E0);
+    uint8_t *mc = *(uint8_t **)((uint8_t *)ci + OFF_CI_MINECRAFT);
     if (!mc) return (void *)g_freecam_dummy;
-    uint8_t *er = *(uint8_t **)(mc + 0x130);
+    uint8_t *er = *(uint8_t **)(mc + OFF_MC_REGISTRY);
     if (!er) return (void *)g_freecam_dummy;
     uint8_t *reg = er + 0x30;
 
@@ -1525,7 +1535,7 @@ void freecam_on_level_render(void *self) {
     uint8_t *lp = *(uint8_t **)(base + RVA_LOCAL_PLAYER);
     if (!ci || !lp) return;
 
-    float *rot = *(float **)(lp + 0x258u); /* ActorRotationComponent: [0]=pitch, [1]=yaw (deg) */
+    float *rot = *(float **)(lp + OFF_ACTOR_ROT); /* ActorRotationComponent: [0]=pitch, [1]=yaw (deg) */
     if (!rot) return;
 
     uint8_t *cam = (uint8_t *)freecam_get_camera_comp(ci);
@@ -1761,7 +1771,7 @@ static void automace_select_slot(uint8_t *base, void *lp, int32_t slot) {
 
     void *ci = *(void **)(base + RVA_CLIENT_INSTANCE);
     if (!ci) return;
-    void *sender = *(void **)((uint8_t *)ci + 0x200u); /* ClientInstance::mLoopbackPacketSender */
+    void *sender = *(void **)((uint8_t *)ci + OFF_CI_SENDER); /* ClientInstance::mLoopbackPacketSender */
     if (!sender) return;
 
     typedef uint8_t *(*gmhw_fn)(const uint16_t *);
@@ -2060,16 +2070,16 @@ static void automace_on_tick(void *self, void *gm) {
 
     /* 3. Swing arm (LocalPlayer::vt+0x368) */
     void **lp_vt = *(void ***)lp;
-    if (lp_vt && lp_vt[0x368 / 8]) {
+    if (lp_vt && lp_vt[VT_SWING / 8]) {
         typedef void (*swing_fn)(void *, uint8_t, int32_t);
-        ((swing_fn)lp_vt[0x368 / 8])(lp, 4, 0);
+        ((swing_fn)lp_vt[VT_SWING / 8])(lp, 4, 0);
     }
 
     /* 4. Attack target (GameMode::attack @ gm->vt+0x78) */
     void **gm_vt = *(void ***)gm;
-    if (gm_vt && gm_vt[0x78 / 8]) {
+    if (gm_vt && *(void **)((uint8_t *)gm_vt + ROOMY(VT_ATTACK))) {
         typedef uint8_t (*attack_fn)(void *, void *, float *);
-        ((attack_fn)gm_vt[0x78 / 8])(gm, ctx.best_ent, ctx.best_sv_pos);
+        (*(attack_fn *)((uint8_t *)gm_vt + ROOMY(VT_ATTACK)))(gm, ctx.best_ent, ctx.best_sv_pos);
     }
 
     /* 5. Reset fall tracker & set short cooldown (Minecraft resets fall distance on smash) */
@@ -2594,9 +2604,9 @@ static void swordbot_release_move(uint8_t *base, void *lp) {
     }
 
     void **lp_vt = *(void ***)lp;
-    if (lp_vt && lp_vt[0x470 / 8]) {
+    if (lp_vt && lp_vt[VT_SPRINT / 8]) {
         typedef void (*sprint_fn)(void *, uint8_t);
-        ((sprint_fn)lp_vt[0x470 / 8])(lp, 0);
+        ((sprint_fn)lp_vt[VT_SPRINT / 8])(lp, 0);
     }
 }
 
@@ -2614,9 +2624,9 @@ static void swordbot_stop_eating(uint8_t *base, void *lp, void *gm, uint8_t abor
 
     if (abort_use && gm) {
         void **gm_vt = *(void ***)gm;
-        if (gm_vt && gm_vt[0x80 / 8]) {
+        if (gm_vt && gm_vt[VT_RELEASE / 8]) {
             typedef void (*rel_fn)(void *);
-            ((rel_fn)gm_vt[0x80 / 8])(gm);
+            ((rel_fn)gm_vt[VT_RELEASE / 8])(gm);
         }
     }
 
@@ -3507,9 +3517,9 @@ static void swordbot_on_tick(void *self, void *gm) {
 
         /* Apply sprint state via LocalPlayer::setSprinting (vt+0x470) */
         void **lp_vt = *(void ***)lp;
-        if (lp_vt && lp_vt[0x470 / 8]) {
+        if (lp_vt && lp_vt[VT_SPRINT / 8]) {
             typedef void (*sprint_fn)(void *, uint8_t);
-            ((sprint_fn)lp_vt[0x470 / 8])(lp, g_sb.want_sprint);
+            ((sprint_fn)lp_vt[VT_SPRINT / 8])(lp, g_sb.want_sprint);
         }
 
         uint8_t *reg = *(uint8_t **)((uint8_t *)lp + 0x10u);
@@ -3541,16 +3551,16 @@ static void swordbot_on_tick(void *self, void *gm) {
             if (gm) {
                 /* Swing arm (LocalPlayer::vt+0x368) */
                 void **lp_vt = *(void ***)lp;
-                if (lp_vt && lp_vt[0x368 / 8]) {
+                if (lp_vt && lp_vt[VT_SWING / 8]) {
                     typedef void (*swing_fn)(void *, uint8_t, int32_t);
-                    ((swing_fn)lp_vt[0x368 / 8])(lp, 4, 0);
+                    ((swing_fn)lp_vt[VT_SWING / 8])(lp, 4, 0);
                 }
 
                 /* Attack target (GameMode::attack @ gm->vt+0x78) */
                 void **gm_vt = *(void ***)gm;
-                if (gm_vt && gm_vt[0x78 / 8]) {
+                if (gm_vt && *(void **)((uint8_t *)gm_vt + ROOMY(VT_ATTACK))) {
                     typedef uint8_t (*attack_fn)(void *, void *, float *);
-                    ((attack_fn)gm_vt[0x78 / 8])(gm, ctx.best_ent, ctx.best_sv);
+                    (*(attack_fn *)((uint8_t *)gm_vt + ROOMY(VT_ATTACK)))(gm, ctx.best_ent, ctx.best_sv);
                 }
 
                 /* Trigger W-Tap sprint reset right after a hit when sprinting forward.
@@ -3582,7 +3592,7 @@ static void swordbot_on_level_render(void *self) {
 
     uint8_t *lp = *(uint8_t **)(base + RVA_LOCAL_PLAYER);
     if (!lp) return;
-    float *rot = *(float **)(lp + 0x258u);
+    float *rot = *(float **)(lp + OFF_ACTOR_ROT);
     if (!rot) return;
 
     float dt = *(float *)(base + RVA_DELTA_TIME);

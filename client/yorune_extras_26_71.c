@@ -52,6 +52,16 @@
 #define MC_CREATE_PACKET     0x2B8A550u
 #define MC_BREAK_SPEED       0x33A4D90u /* float(player, block): share of the block broken per tick, held item included */
 #define MC_GAME_TYPE         0x33CEA30u /* int(player + 8) */
+/* A game number that must have room to grow: always stored in four bytes, so the updater can change it. */
+#define ROOMY(n) ({ uint32_t v_; __asm__("movl %1, %0" : "=r"(v_) : "i"(n)); v_; })
+#define OFF_CI_SENDER        0x200u
+#define OFF_CI_GUI           0x678u
+#define OFF_LEVEL_HIT        0x1E8u
+#define VT_SWING             0x368u
+#define VT_SPRINT            0x470u
+#define VT_ARMOR             0x4D8u
+#define VT_ATTACK            0x78u
+#define VT_BUILD             0x30u
 #define OFF_REGISTRY         0x10u
 #define OFF_ENTITY           0x18u
 #define OFF_LEVEL            0x200u
@@ -235,7 +245,7 @@ static int uses_left(uint8_t *stack) {
 static void select_slot(Hotbar *h, int slot) {
     I32(h->supplies, 0x10) = slot;
     uint8_t *ci = PTR(dll_base(), RVA_CLIENT_INSTANCE);
-    uint8_t *sender = readable(ci, 0x208) ? PTR(ci, 0x200) : 0;
+    uint8_t *sender = readable(ci, 0x208) ? PTR(ci, OFF_CI_SENDER) : 0;
     if (!readable(sender, 8)) return;
     Shared packet = {0, 0};
     typedef void *(*create_fn)(Shared *, int);
@@ -292,7 +302,7 @@ static uint8_t *block_source(uint8_t *lp) {
 static int looking_at(uint8_t *lp, uint8_t **hit) {
     uint8_t *level = PTR(lp, OFF_LEVEL);
     if (!readable(level, 0x1F0)) return -1;
-    *hit = PTR(level, 0x1E8);
+    *hit = PTR(level, OFF_LEVEL_HIT);
     if (!readable(*hit, 0x40)) return -1;
     int kind = I32(*hit, 0x18);
     return kind == 0 || kind == 1 ? kind : -1;
@@ -454,7 +464,7 @@ static void flush(void) {
 static int can_draw(float *w, float *h) {
     if (!local_player() || !keys_usable()) return 0;
     uint8_t *ci = PTR(dll_base(), RVA_CLIENT_INSTANCE);
-    uint8_t *gui = readable(ci, 0x680) ? PTR(ci, 0x678) : 0;
+    uint8_t *gui = readable(ci, 0x680) ? PTR(ci, OFF_CI_GUI) : 0;
     if (!readable(gui, 0x58)) return 0;
     *w = F32(gui, 0x50);
     *h = F32(gui, 0x54);
@@ -988,7 +998,7 @@ static int fight_attack(uint8_t *actor) {
 
 static void sprint(uint8_t *lp, uint8_t on) {
     typedef void (*fn)(void *, uint8_t);
-    (*(fn **)lp)[0x470 / 8](lp, on);
+    (*(fn **)lp)[VT_SPRINT / 8](lp, on);
 }
 
 static float flat_distance(uint8_t *a, uint8_t *b, float *x, float *z) {
@@ -1210,7 +1220,7 @@ static float through_armor(uint8_t *player) {
     typedef int (*fn)(void *);
     uint8_t *table = readable(player, 8) ? *(uint8_t **)player : 0;
     if (!readable(table, 0x4E0)) return 1.0f;
-    int points = (*(fn **)player)[0x4D8 / 8](player);                      /* getArmorValue */
+    int points = (*(fn **)player)[VT_ARMOR / 8](player);                      /* getArmorValue */
     points = points < 0 ? 0 : points > 20 ? 20 : points;
     return 1.0f - 0.04f * (float)points;
 }
@@ -1286,8 +1296,8 @@ static void crystal_tick(void *self, void *gm) {
         if (best) {
             typedef void (*swing_fn)(void *, uint8_t, int);
             typedef uint8_t (*attack_fn)(void *, void *, float *);
-            (*(swing_fn **)lp)[0x368 / 8](lp, 4, 0);
-            (*(attack_fn **)gm)[0x78 / 8](gm, best, (float *)PTR(best, OFF_STATE));
+            (*(swing_fn **)lp)[VT_SWING / 8](lp, 4, 0);
+            (*(attack_fn *)(*(uint8_t **)gm + ROOMY(VT_ATTACK)))(gm, best, (float *)PTR(best, OFF_STATE));
             g_crystal_wait = (int)F32(self, CA_DELAY);
             return;
         }
@@ -1332,7 +1342,7 @@ static void crystal_tick(void *self, void *gm) {
     if (score <= 0.0f) return;
     typedef uint64_t (*build_fn)(void *, const int32_t *, uint8_t, uint32_t, uint8_t);
     if (crystals != slot) select_slot(&h, crystals);
-    (*(build_fn **)gm)[0x30 / 8](gm, spot, 1, 0, 0);                           /* on top of it */
+    (*(build_fn *)(*(uint8_t **)gm + ROOMY(VT_BUILD)))(gm, spot, 1, 0, 0);                           /* on top of it */
     if (crystals != slot) select_slot(&h, slot);
     g_crystal_wait = (int)F32(self, CA_DELAY);
 }

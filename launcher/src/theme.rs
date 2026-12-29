@@ -6,6 +6,7 @@ use eframe::egui::{
     Sense, Stroke, StrokeKind, TextureHandle, TextureOptions, Ui, Vec2,
 };
 use crate::lang::{self, t};
+use std::ops::RangeInclusive;
 use std::path::Path;
 
 #[derive(Clone, Copy)]
@@ -220,6 +221,8 @@ pub struct Art {
     pub wordmark: TextureHandle,
     pub icon: TextureHandle,
     pub preview: TextureHandle,
+    /// Her at the computer, for the update screen; loaded when it is first shown.
+    desk: Option<([u8; 3], DeskSet)>,
     play_accent: [u8; 3],
     credits_accent: [u8; 3],
     preview_accent: [u8; 3],
@@ -243,6 +246,59 @@ const CREDITS_PNGS: [(&str, &[u8]); 5] = [
     ("mc_happy", include_bytes!("../assets/girl_mc_happy.png")),
 ];
 
+/// Her at the computer. The small pictures are laid over the big one; the numbers say where, in its pixels.
+pub struct DeskSet {
+    pub base: TextureHandle,
+    pub size: Vec2,
+    pub parts: Vec<(&'static str, TextureHandle, Rect)>,
+}
+
+const DESK_PARTS: [(&str, &[u8], [f32; 4]); 5] = [
+    ("blink", include_bytes!("../assets/desk_blink.png"), [313.0, 194.0, 184.0, 107.0]),
+    ("happy", include_bytes!("../assets/desk_happy.png"), [313.0, 194.0, 184.0, 137.0]),
+    ("oops", include_bytes!("../assets/desk_oops.png"), [310.0, 164.0, 190.0, 170.0]),
+    ("left", include_bytes!("../assets/desk_left.png"), [221.0, 506.0, 167.0, 130.0]),
+    ("right", include_bytes!("../assets/desk_right.png"), [426.0, 512.0, 144.0, 124.0]),
+];
+
+impl DeskSet {
+    fn load(ctx: &egui::Context, accent: [u8; 3]) -> Self {
+        // where her cheeks are in the big picture
+        const FACE: [usize; 4] = [330, 255, 485, 320];
+        let tex = |name: &str, png: &[u8], at: [usize; 2]| {
+            let d = eframe::icon_data::from_png_bytes(png).expect("embedded art is a valid PNG");
+            let (w, h) = (d.width as usize, d.height as usize);
+            let mut rgba = d.rgba;
+            if accent != DEFAULT_MASCOT_ACCENT {
+                let cheeks = (FACE[2] > at[0] && FACE[3] > at[1])
+                    .then(|| (FACE[0].saturating_sub(at[0])..=FACE[2] - at[0], FACE[1].saturating_sub(at[1])..=FACE[3] - at[1]));
+                recolor_mascot_rgba(&mut rgba, w, h, accent, cheeks);
+            }
+            let img = egui::ColorImage::from_rgba_unmultiplied([w, h], &rgba);
+            let opts = TextureOptions { mipmap_mode: Some(egui::TextureFilter::Linear), ..TextureOptions::LINEAR };
+            ctx.load_texture(name, img, opts)
+        };
+        let base = tex("desk", include_bytes!("../assets/desk.png"), [0, 0]);
+        let size = base.size_vec2();
+        let parts = DESK_PARTS
+            .iter()
+            .map(|(name, png, [x, y, w, h])| {
+                (*name, tex(name, png, [*x as usize, *y as usize]), Rect::from_min_size(Pos2::new(*x, *y), Vec2::new(*w, *h)))
+            })
+            .collect();
+        Self { base, size, parts }
+    }
+
+    /// Draws her into `rect` with these small pictures on top.
+    pub fn paint(&self, p: &Painter, rect: Rect, show: &[&str]) {
+        image(p, &self.base, rect);
+        let k = rect.width() / self.size.x;
+        for (_, tex, at) in self.parts.iter().filter(|x| show.contains(&x.0)) {
+            image(p, tex, Rect::from_min_size(rect.min + at.min.to_vec2() * k, at.size() * k));
+        }
+    }
+}
+
 impl Art {
     fn load_mascot_tex(ctx: &egui::Context, name: &str, png: &[u8], accent: [u8; 3]) -> TextureHandle {
         let d = eframe::icon_data::from_png_bytes(png).expect("embedded art is a valid PNG");
@@ -250,7 +306,7 @@ impl Art {
         let h = d.height as usize;
         let mut rgba = d.rgba;
         if accent != DEFAULT_MASCOT_ACCENT {
-            recolor_mascot_rgba(&mut rgba, w, h, accent);
+            recolor_mascot_rgba(&mut rgba, w, h, accent, Some((360..=660, 390..=550)));
         }
         let img = egui::ColorImage::from_rgba_unmultiplied([w, h], &rgba);
         let opts = TextureOptions { mipmap_mode: Some(egui::TextureFilter::Linear), ..TextureOptions::LINEAR };
@@ -293,7 +349,15 @@ impl Art {
             play_accent: initial_accent,
             credits_accent: initial_accent,
             preview_accent: [255, 98, 68],
+            desk: None,
         }
+    }
+
+    pub fn desk(&mut self, ctx: &egui::Context, accent: [u8; 3]) -> &DeskSet {
+        if self.desk.as_ref().is_none_or(|d| d.0 != accent) {
+            self.desk = Some((accent, DeskSet::load(ctx, accent)));
+        }
+        &self.desk.as_ref().expect("just loaded").1
     }
 
     /// Recolors the active mascot set (Play sweater or Credits Minecraft hoodie) to match the launcher theme.
@@ -323,7 +387,8 @@ impl Art {
 }
 
 /// Replaces the coral sweater/inner-ear tone while keeping ink outlines, cream skin, and cheek blush intact.
-fn recolor_mascot_rgba(rgba: &mut [u8], w: usize, h: usize, accent: [u8; 3]) {
+/// `blush`: where on the picture the blush is, which stays as it is.
+fn recolor_mascot_rgba(rgba: &mut [u8], w: usize, h: usize, accent: [u8; 3], blush: Option<(RangeInclusive<usize>, RangeInclusive<usize>)>) {
     const REF_R: f32 = 250.0;
     const REF_G: f32 = 111.0;
     const REF_B: f32 = 84.0;
@@ -333,10 +398,9 @@ fn recolor_mascot_rgba(rgba: &mut [u8], w: usize, h: usize, accent: [u8; 3]) {
     let ab = accent[2] as f32;
 
     for y in 0..h {
-        let in_blush_y = (390..=550).contains(&y);
         let row = y * w * 4;
         for x in 0..w {
-            if in_blush_y && (360..=660).contains(&x) {
+            if blush.as_ref().is_some_and(|b| b.0.contains(&x) && b.1.contains(&y)) {
                 continue;
             }
             let i = row + x * 4;

@@ -1,0 +1,27 @@
+[package]
+name = "yorune-porter"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+# Pinned: fingerprints depend on its instruction numbering.
+iced-x86 = { version = "=1.21.0", default-features = false, features = ["std", "decoder", "instr_info"] }
+memmap2 = "0.9"
+miniz_oxide = "0.8"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[profile.release]
+opt-level = 3
+
+[features]
+# Only for the test that makes a scrambled copy of the game.
+scramble = ["iced-x86/encoder", "iced-x86/block_encoder"]
+
+[[bin]]
+name = "scramble"
+required-features = ["scramble"]
+
+[[bin]]
+name = "realtest"
+required-features = ["scramble"]

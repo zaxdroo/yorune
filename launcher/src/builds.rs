@@ -22,6 +22,10 @@ pub struct DllBuild {
     pub pe_valid: bool,
     pub has_hbext: bool,
     pub has_cgui: bool,
+    /// It carries what is needed to move it to another version of Minecraft.
+    pub has_clues: bool,
+    /// It was made by the updater.
+    pub made_here: bool,
 }
 
 impl DllBuild {
@@ -36,12 +40,7 @@ impl DllBuild {
         let Some(mc) = installed_mc else {
             return Compat::Unknown;
         };
-        // e.g. MC "1.26.7101.0" -> major 26, minor 71
-        let parts: Vec<&str> = mc.split('.').collect();
-        if parts.len() >= 3 {
-            let maj = parts[1];
-            let min_raw = parts[2];
-            let min = if min_raw.len() >= 2 { &min_raw[..2] } else { min_raw };
+        if let Some((maj, min)) = yorune_porter::build::shown_version(mc) {
             let mc_short = format!("{maj}.{min}");
             if tgt == mc_short {
                 return Compat::Match;
@@ -134,8 +133,11 @@ pub fn inspect_dll(path: &Path) -> Option<DllBuild> {
     let mut pe_valid = false;
     let mut has_hbext = false;
     let mut has_cgui = false;
+    let (mut has_clues, mut made_here) = (false, false);
 
     if let Ok(bytes) = fs::read(path) {
+        has_clues = yorune_porter::port::has_clues(&bytes);
+        made_here = yorune_porter::port::was_made(&bytes);
         if bytes.len() >= 0x40 && &bytes[0..2] == b"MZ" {
             let pe_off = u32::from_le_bytes([bytes[0x3C], bytes[0x3D], bytes[0x3E], bytes[0x3F]]) as usize;
             if pe_off + 24 + 0x48 <= bytes.len() && &bytes[pe_off..pe_off + 4] == b"PE\0\0" {
@@ -179,6 +181,8 @@ pub fn inspect_dll(path: &Path) -> Option<DllBuild> {
         pe_valid,
         has_hbext,
         has_cgui,
+        has_clues,
+        made_here,
     })
 }
 
@@ -186,7 +190,7 @@ fn infer_target_version(filename: &str) -> Option<String> {
     let stem = filename.trim_end_matches(".dll").trim_end_matches(".DLL");
     let tokens: Vec<&str> = stem.split(|c: char| !c.is_ascii_digit()).filter(|s| !s.is_empty()).collect();
     for w in tokens.windows(2) {
-        if w[0] == "26" && w[1].len() == 2 {
+        if w[0].len() == 2 && ("26"..="35").contains(&w[0]) && (2..=3).contains(&w[1].len()) {
             return Some(format!("{}.{}", w[0], w[1]));
         }
     }

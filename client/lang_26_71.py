@@ -312,6 +312,54 @@ Sidebar ClickGUI, Yorune print theme & native Rust launcher¦Menú lateral, tema
 Single-binary launcher with embedded sprites & zero external assets¦Un solo archivo, con los dibujos dentro¦Um único arquivo, com os desenhos embutidos¦Un seul fichier, images intégrées¦Eine einzige Datei mit eingebauten Grafiken¦Один файл со встроенными картинками¦单个程序文件，图片全部内置¦画像を内蔵した単一ファイル
 Yorune catgirl mascot (classic sweater & Minecraft hoodie)¦La mascota Yorune (suéter clásico y sudadera Minecraft)¦A mascote Yorune (suéter clássico e moletom Minecraft)¦La mascotte Yorune (pull classique et sweat Minecraft)¦Maskottchen Yorune (Pullover und Minecraft-Hoodie)¦Маскот Yorune (свитер и худи Minecraft)¦Yorune 猫娘（经典毛衣与 Minecraft 卫衣）¦猫耳マスコット Yorune（セーターと Minecraft パーカー）
 Click her on Play or Credits to interact  |  Licensed CC BY-NC 4.0¦Haz clic en ella en Jugar o Créditos  |  Licencia CC BY-NC 4.0¦Clique nela em Jogar ou Créditos  |  Licença CC BY-NC 4.0¦Cliquez sur elle (Jouer ou Crédits)  |  Licence CC BY-NC 4.0¦In Spielen oder Mitwirkende anklicken  |  CC BY-NC 4.0¦Нажмите на неё в «Играть» или «Авторы»  |  CC BY-NC 4.0¦在“开始”或“制作者”页点击她  |  CC BY-NC 4.0¦プレイかクレジットでクリックできます  |  CC BY-NC 4.0
+Update for {}¦Actualizar a {}¦Atualizar para {}¦Mettre à jour pour {}¦Für {} aktualisieren¦Обновить для {}¦更新到 {}¦{} 用に更新
+Check offsets¦Comprobar¦Verificar¦Vérifier¦Prüfen¦Проверить¦检查¦確認する
+Updating Yorune¦Actualizando Yorune¦Atualizando o Yorune¦Mise à jour de Yorune¦Yorune wird aktualisiert¦Обновление Yorune¦正在更新 Yorune¦Yorune を更新中
+For Minecraft {}¦Para Minecraft {}¦Para o Minecraft {}¦Pour Minecraft {}¦Für Minecraft {}¦Для Minecraft {}¦适用于 Minecraft {}¦Minecraft {} 用
+Opening the game file¦Abriendo el juego¦Abrindo o jogo¦Ouverture du jeu¦Spieldatei wird geöffnet¦Открываю файл игры¦正在打开游戏文件¦ゲームを開いています
+Finding what moved¦Buscando lo que cambió¦Procurando o que mudou¦Recherche des changements¦Suche, was sich verschoben hat¦Ищу, что сдвинулось¦正在查找变动¦変わった場所を探しています
+Building your client¦Creando tu cliente¦Montando seu cliente¦Création de votre client¦Dein Client wird gebaut¦Собираю клиент¦正在生成客户端¦クライアントを作っています
+About {} s left¦Quedan unos {} s¦Faltam uns {} s¦Encore {} s environ¦Noch etwa {} s¦Осталось около {} с¦大约还剩 {} 秒¦残り約{}秒
+Almost done¦Casi listo¦Quase pronto¦Presque fini¦Fast fertig¦Почти готово¦即将完成¦もうすぐ完了
+Working out the time...¦Calculando el tiempo...¦Calculando o tempo...¦Calcul du temps...¦Zeit wird berechnet...¦Считаю время...¦正在估算时间...¦時間を計算中...
+Ready for Minecraft {}¦Listo para Minecraft {}¦Pronto para o Minecraft {}¦Prêt pour Minecraft {}¦Bereit für Minecraft {}¦Готово для Minecraft {}¦已适配 Minecraft {}¦Minecraft {} に対応しました
+Everything still fits¦Todo sigue encajando¦Tudo ainda encaixa¦Tout correspond encore¦Alles passt noch¦Всё подходит¦一切仍然匹配¦すべて一致しています
+Your client is already right for Minecraft {}.¦Tu cliente ya sirve para Minecraft {}.¦Seu cliente já serve para o Minecraft {}.¦Votre client convient déjà à Minecraft {}.¦Dein Client passt schon zu Minecraft {}.¦Ваш клиент уже подходит для Minecraft {}.¦你的客户端已适用于 Minecraft {}。¦今のままで Minecraft {} に使えます。
+Found {} of {}, and {} had moved¦Encontrados {} de {}; {} se movieron¦Achados {} de {}; {} mudaram de lugar¦{} trouvés sur {}, dont {} déplacés¦{} von {} gefunden, {} verschoben¦Найдено {} из {}, сдвинулось: {}¦找到 {}/{}，其中 {} 个已移动¦{}/{} 個を発見、{} 個が移動
+Switched off, because they weren't found:¦Desactivados por no encontrarse:¦Desligados por não serem achados:¦Désactivés, car introuvables :¦Ausgeschaltet, weil nicht gefunden:¦Выключены, так как не найдены:¦因未找到而关闭：¦見つからず無効にしたもの：
+Nothing had to be switched off.¦No hizo falta desactivar nada.¦Nada precisou ser desligado.¦Rien n'a dû être désactivé.¦Nichts musste ausgeschaltet werden.¦Ничего не пришлось выключать.¦无需关闭任何功能。¦無効にしたものはありません。
+Nobody has tried this build yet. If the game crashes, pick your old one again.¦Nadie ha probado esta versión. Si el juego se cierra, vuelve a la anterior.¦Ninguém testou esta versão. Se o jogo fechar, volte para a antiga.¦Personne n'a testé cette version. Si le jeu plante, reprenez l'ancienne.¦Diesen Build hat noch niemand getestet. Stürzt das Spiel ab, nimm wieder den alten.¦Эту сборку ещё никто не проверял. Если игра вылетает, верните старую.¦此版本尚未有人测试。如果游戏崩溃，请换回旧版本。¦まだ誰も試していません。落ちる場合は前のビルドに戻してください。
+Couldn't update by itself¦No se pudo actualizar solo¦Não deu para atualizar sozinho¦Mise à jour automatique impossible¦Automatisch ging es nicht¦Не удалось обновить автоматически¦无法自动更新¦自動更新できませんでした
+Too much changed in Minecraft {}. The client can't run without these:¦Minecraft {} cambió demasiado. Al cliente le falta esto:¦O Minecraft {} mudou demais. O cliente precisa disto:¦Minecraft {} a trop changé. Le client a besoin de :¦In Minecraft {} hat sich zu viel geändert. Das fehlt dem Client:¦Minecraft {} слишком изменился. Клиенту не хватает:¦Minecraft {} 改动过大。客户端缺少：¦Minecraft {} の変更が大きすぎます。足りないもの：
+Use it¦Usarla¦Usar¦L'utiliser¦Benutzen¦Использовать¦使用¦使う
+Back¦Volver¦Voltar¦Retour¦Zurück¦Назад¦返回¦戻る
+Copy report¦Copiar informe¦Copiar relatório¦Copier le rapport¦Bericht kopieren¦Копировать отчёт¦复制报告¦レポートをコピー
+Copied¦Copiado¦Copiado¦Copié¦Kopiert¦Скопировано¦已复制¦コピーしました
+and {} more¦y {} más¦e mais {}¦et {} de plus¦und {} weitere¦и ещё {}¦以及另外 {} 项¦ほか{}件
+{} chat commands¦{} comandos de chat¦{} comandos de chat¦{} commandes de chat¦{} Chatbefehle¦команд чата: {}¦{} 个聊天命令¦チャットコマンド{}個
+Made by the updater for {}, not tested¦Hecho por el actualizador para {}, sin probar¦Feito pelo atualizador para {}, não testado¦Créé par la mise à jour pour {}, non testé¦Vom Updater für {} gebaut, ungetestet¦Создано обновлением для {}, не проверено¦由更新器为 {} 生成，未经测试¦更新機能が {} 用に作成、未確認
+Could not find the Minecraft program¦No se encontró el programa de Minecraft¦O programa do Minecraft não foi achado¦Programme Minecraft introuvable¦Minecraft-Programm nicht gefunden¦Программа Minecraft не найдена¦找不到 Minecraft 程序¦Minecraft 本体が見つかりません
+This build can't be updated. Use the one that came with the launcher.¦Esta versión no se puede actualizar. Usa la que vino con el launcher.¦Esta versão não pode ser atualizada. Use a que veio com o launcher.¦Cette version ne peut pas être mise à jour. Prenez celle fournie avec le lanceur.¦Dieser Build lässt sich nicht aktualisieren. Nimm den mitgelieferten.¦Эту сборку нельзя обновить. Возьмите ту, что шла с лаунчером.¦此版本无法更新，请使用启动器附带的版本。¦このビルドは更新できません。付属のものを使ってください。
+Could not save the new client. Close Minecraft and try again.¦No se pudo guardar. Cierra Minecraft e inténtalo otra vez.¦Não deu para salvar. Feche o Minecraft e tente de novo.¦Enregistrement impossible. Fermez Minecraft et réessayez.¦Speichern ging nicht. Schließe Minecraft und versuche es erneut.¦Не удалось сохранить. Закройте Minecraft и повторите.¦无法保存。请关闭 Minecraft 后重试。¦保存できません。Minecraft を閉じてもう一度どうぞ。
+The update stopped unexpectedly¦La actualización se detuvo¦A atualização parou¦La mise à jour s'est arrêtée¦Das Update wurde unerwartet beendet¦Обновление неожиданно прервалось¦更新意外中断¦更新が途中で止まりました
+Get {}¦Obtener {}¦Baixar {}¦Obtenir {}¦{} holen¦Скачать {}¦获取 {}¦{} を入手
+Updates¦Novedades¦Novidades¦Mises à jour¦Updates¦Обновления¦更新¦更新情報
+WHAT'S NEW IN {}¦NOVEDADES DE LA {}¦NOVIDADES DA {}¦NOUVEAUTÉS DE LA {}¦NEU IN {}¦ЧТО НОВОГО В {}¦{} 版新内容¦{} の新機能
+It replaces this launcher and your client, then restarts.¦Reemplaza este launcher y tu cliente, y se reinicia.¦Substitui este launcher e seu cliente, e reinicia.¦Il remplace ce lanceur et votre client, puis redémarre.¦Ersetzt diesen Launcher und deinen Client und startet neu.¦Заменит этот лаунчер и клиент и перезапустится.¦将替换此启动器和客户端，然后重启。¦このランチャーとクライアントを置き換えて再起動します。
+Yorune {} is out!¦¡Ya salió Yorune {}!¦Saiu o Yorune {}!¦Yorune {} est sorti !¦Yorune {} ist da!¦Вышла Yorune {}!¦Yorune {} 已发布！¦Yorune {} が出ました！
+Get it¦Obtener¦Baixar¦L'obtenir¦Holen¦Скачать¦获取¦入手
+Later¦Luego¦Depois¦Plus tard¦Später¦Позже¦稍后¦あとで
+Restarting...¦Reiniciando...¦Reiniciando...¦Redémarrage...¦Neustart...¦Перезапуск...¦正在重启...¦再起動中...
+Look for new versions while the launcher is open¦Buscar versiones nuevas con el launcher abierto¦Procurar versões novas com o launcher aberto¦Chercher de nouvelles versions quand le lanceur est ouvert¦Bei offenem Launcher nach neuen Versionen suchen¦Искать новые версии, пока лаунчер открыт¦启动器打开时检查新版本¦ランチャーを開いている間、新しい版を探す
+This is version {}¦Esta es la versión {}¦Esta é a versão {}¦Version actuelle : {}¦Das ist Version {}¦Это версия {}¦当前版本 {}¦現在のバージョン: {}
+Check now¦Buscar ahora¦Procurar agora¦Vérifier maintenant¦Jetzt suchen¦Проверить сейчас¦立即检查¦今すぐ確認
+Checking...¦Buscando...¦Procurando...¦Vérification...¦Suche...¦Проверяю...¦正在检查...¦確認中...
+You have the newest version¦Tienes la versión más nueva¦Você tem a versão mais nova¦Vous avez la dernière version¦Du hast die neueste Version¦У вас самая новая версия¦已是最新版本¦最新版です
+Version {} is ready¦La versión {} está lista¦A versão {} está pronta¦La version {} est prête¦Version {} ist da¦Доступна версия {}¦{} 版已可用¦バージョン {} があります
+Couldn't reach GitHub¦No se pudo conectar con GitHub¦Não deu para conectar ao GitHub¦GitHub est injoignable¦GitHub ist nicht erreichbar¦GitHub недоступен¦无法连接 GitHub¦GitHub に接続できません
+The download failed. Check your internet and try again.¦Falló la descarga. Revisa tu conexión e inténtalo otra vez.¦O download falhou. Veja sua internet e tente de novo.¦Échec du téléchargement. Vérifiez votre connexion et réessayez.¦Download fehlgeschlagen. Prüfe dein Internet und versuche es erneut.¦Не удалось скачать. Проверьте интернет и повторите.¦下载失败。请检查网络后重试。¦ダウンロードに失敗しました。通信を確認してもう一度どうぞ。
+The download was damaged. Try again.¦La descarga llegó dañada. Inténtalo otra vez.¦O download veio danificado. Tente de novo.¦Le téléchargement est endommagé. Réessayez.¦Der Download war beschädigt. Versuche es erneut.¦Файл повреждён при загрузке. Повторите.¦下载的文件已损坏。请重试。¦ファイルが壊れていました。もう一度どうぞ。
+Couldn't replace the old files. Move the launcher to a normal folder, such as Documents.¦No se pudieron cambiar los archivos. Mueve el launcher a una carpeta normal, como Documentos.¦Não deu para trocar os arquivos. Mova o launcher para uma pasta comum, como Documentos.¦Impossible de remplacer les fichiers. Déplacez le lanceur dans un dossier normal, comme Documents.¦Die alten Dateien ließen sich nicht ersetzen. Verschiebe den Launcher in einen normalen Ordner, etwa Dokumente.¦Не удалось заменить файлы. Переместите лаунчер в обычную папку, например «Документы».¦无法替换旧文件。请把启动器移到普通文件夹，例如“文档”。¦古いファイルを置き換えられません。ドキュメントなど普通のフォルダーに移してください。
 Get started¦Empezar¦Começar¦Commencer¦Los geht's¦Начать¦开始使用¦はじめる
 """
 

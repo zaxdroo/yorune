@@ -129,6 +129,15 @@ fn game_folder() -> Option<PathBuf> {
     Some(std::fs::read_link(&installed).map(crate::builds::strip_verbatim).unwrap_or(installed))
 }
 
+/// The game's program file.
+pub fn game_program() -> Option<PathBuf> {
+    #[cfg(feature = "shots")]
+    if let Some(p) = std::env::var_os("YORUNE_GAME") {
+        return Some(p.into());
+    }
+    game_folder().map(|d| d.join(TARGET_EXE)).filter(|p| p.is_file())
+}
+
 /// Windows lets only one copy of the installed game run: a program started from the game's folder
 /// gets the game's app identity and hands over to the copy already open. The same files reached
 /// from another folder get no identity and run on their own. So make that other folder out of links
@@ -210,6 +219,16 @@ fn start_alone(program: &Path, folder: &Path) -> Result<(), String> {
         CloseHandle(info.hProcess);
     }
     Ok(())
+}
+
+/// Starts the launcher file again, after a newer one was put in its place.
+pub fn restart() -> Result<(), String> {
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    // The running program was renamed when it was replaced, so Windows may answer with the old file's new name.
+    let name = exe.to_string_lossy().trim_end_matches(".previous").to_owned();
+    let exe = PathBuf::from(name);
+    let folder = exe.parent().map(Path::to_path_buf).unwrap_or_default();
+    start_alone(&exe, &folder)
 }
 
 /// Brings one game's window to the front, so it is clear which row is which.

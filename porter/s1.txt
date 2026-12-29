@@ -1,0 +1,6 @@
+1053612 functions moved, 0 changed, 0 of them a lot, 4 lost
+missing sig.64: the match was too weak
+missing ClientInstance.f.eb0: the clues disagreed
+missing PackA.v.28: the match was too weak
+RESULT 246 right, 3 missing, 0 WRONG, 5 unchecked, 5.5s
+client built, switched off: AutoClicker, CaveFinder, NameTags, NoRender, TriggerBot, Xray

@@ -18,6 +18,7 @@ Many modules are cheats and can get you banned on public servers. Use them in yo
 | --- | --- |
 | `client/` | Python and C that turn the original client into Yorune: the port to 26.71, the menu, the added modules, and the tests |
 | `launcher/` | The launcher, in Rust |
+| `porter/` | Moves the client to another version of Minecraft: finds the new addresses and offsets, and fills them in |
 | `decompiler/` | A command-line tool that finds functions in the game's exe and writes them out as C. Built on Ghidra's decompiler |
 | `docs/` | The website |
 | `website_src/` | The mascot drawings and the scripts that make the website's pictures and download |
@@ -36,6 +37,10 @@ cd client
 bash build_hbext.sh && bash build_fix.sh && bash build_extras.sh && bash build_menu.sh
 python patch_yorune_26_71.py
 
+# what lets the launcher update the client (needs Minecraft 26.71 installed)
+cd ../porter
+bash build.sh
+
 # the launcher
 cd ../launcher
 cargo build --release
@@ -44,6 +49,12 @@ cargo build --release
 cd ../decompiler
 bash build.sh
 ```
+
+## How the updater works
+
+Every Minecraft update moves the code and data the client uses. `client/Yorune_26_71.dll` carries a list of the 257 places it needs, with fingerprints of the game functions around them. The launcher looks for those functions in the installed game and reads the new numbers out of them. Several clues have to agree. What it can't find is switched off, and if something the whole client needs is missing, it makes nothing.
+
+On scrambled copies of 26.71 it gave no wrong values. Between two real versions of Mojang's server program (1.26.71 and the 1.27 preview), 3 of 6,000 answers were wrong with the most helpful clue, text, switched off. It hasn't been tried in a real newer game yet. `bash porter/test.sh` repeats that test.
 
 ## Test it
 
