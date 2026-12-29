@@ -2052,10 +2052,11 @@ static void bot_tick(void *self, void *gm) {
         float *state = (float *)PTR(g_lp, OFF_STATE);
         if (readable(state, 36) && state[7] > -0.16f) state[7] = between(state[7] - 0.05f, -0.16f, 1.0f);
     }
-    if (!(g_walk.on && g_bot.away && U8(self, XB_MENUS) && g_lp && g_lp == local_player())) { gate_close(); return; }
-    if (!gate_open(g_lp)) { drive(g_lp); return; }
-    uint8_t *keys = move_keys(g_lp);                                          /* also when the window is minimised and no frames come */
-    if (keys) bot_move(self, keys);
+    if (!g_walk.on || !g_lp || g_lp != local_player() || (g_bot.away && !U8(self, XB_MENUS))) { gate_close(); return; }
+    if (!g_bot.away) gate_close();
+    else if (!gate_open(g_lp)) { drive(g_lp); return; }
+    uint8_t *keys = move_keys(g_lp);                                          /* every tick, not only with every picture: when the picture stutters, */
+    if (keys) bot_move(self, keys);                                           /* several ticks would go by with the old keys, and it walks too far */
 }
 
 static uint8_t *move_keys(uint8_t *lp) { return element(pool(PTR(lp, OFF_REGISTRY), MC_MOVE_INPUT), U32(lp, OFF_ENTITY), 0x64); }

@@ -136,7 +136,7 @@ static void place(float x, float y, float z) { st[0] = x; st[1] = y + 1.62f; st[
 static int spin = 1; static uint8_t you[4]; static float walked;
 /* The game asks this object every tick whether the player may move; in a menu it says no and all keys are wiped. The server works out the
  * same movement from the same keys: whoever is pushed without them is put back to where the server has him. */
-static int pulled, noframes, asked; static float sync_[3], was_[2], owe_;
+static int pulled, noframes, stutter, asked; static float sync_[3], was_[2], owe_;
 static uint8_t gate_ask(void *o) { (void)o; asked++; return canuse; } static uint8_t gate_two(void *o) { (void)o; return 0; }
 static void *gatevt[41] = {0, 0, gate_ask, gate_two}, *gate[2] = {gatevt + 1}, *holder[1] = {gate}; static uint8_t ctx_[0x90];
 static void ctx_make(void) { for (int i = 0; i < 3; i++) { *(uint32_t *)(ctx_ + 0x30 * i + 0x28) = i == 1 ? 0xA8A30F19u : 0x1234u + i; ctx_[0x30 * i + 0x2C] = 1; *(void **)(ctx_ + 0x30 * i + 0x10) = i == 1 ? (void *)holder : (void *)gatevt; } *(void **)(reg + 0x20) = ctx_; *(void **)(reg + 0x28) = ctx_ + sizeof ctx_; }
@@ -147,9 +147,10 @@ static void step_(void) {                                       /* one tick of t
     if (spin) { rot[1] += (float)((int)(rnd() % 41) - 20); if (rot[1] > 180) rot[1] -= 360; if (rot[1] < -180) rot[1] += 360; rot[0] = (float)((int)(rnd() % 100) - 50); }
     float yaw0 = rot[1], pit0 = rot[0];
     server_();
-    if (!noframes) for (int i = 0; i < 0x64; i++) keys[i] = 0;
+    int picture = !noframes && (!stutter || tick_ % stutter == 0);
+    if (picture) for (int i = 0; i < 0x64; i++) keys[i] = 0;
     g_dll[RVA_KEYS_DOWN + 'W'] = you[0]; if (you[0] && canuse) { keys[0x11] |= 0x20; *(float *)(keys + 0x28) = 1; }
-    if (!noframes) bot_move(mod, keys);
+    if (picture) bot_move(mod, keys);
     if (!((uint8_t (*)(void *))(*(void ***)gate)[1])(gate)) for (int i = 0; i < 0x64; i++) keys[i] = 0;
     float l = *(float *)(keys + 0x24), f = *(float *)(keys + 0x28), y = rot[1] * 0.01745329f, s = sine(y), c = sine(y + 1.57079633f), wx = c * l - s * f, wz = s * l + c * f; int jump = keys[0x10] >> 7;
     if (l * l + f * f > 1.05f) bad_dig++;
@@ -209,6 +210,7 @@ int main(int argc, char **argv) {
     for (int i = 0; i < 9; i++) if (i > 2) items[i][0x22] = 0; for (int i = 9; i < 36; i++) *(void **)(items[i] + 8) = &held[4]; gmvt[VT_BUILD / 8] = g_build; set(XB_TORCH, 1); set(XB_MENUS, 1); set(XB_BUILD, 1); set(XB_SHELTER, 1);
     set(XB_ORES, 1); set(XB_FIGHT, 1); set(XB_SWIM, 1); set(XB_FREE_LOOK, 1); set(XB_PREVIEW, 1); set(XB_INFO, 1); set(XB_BAG, 1); set(XB_COLLECT, 1); *(float *)(mod + XB_RANGE) = 24; *(float *)(mod + XB_LEVEL) = -53; *(float *)(mod + XB_HEALTH) = 8; bot_stop(mod);
 
+    if (!strcmp(t, "stutter")) { stutter = 8; t = "mine"; }
     if (!strcmp(t, "mine")) {                                    /* rock with caves, lava, water, gravel and diamonds: a new one for each number */
         fill(-79, -64, -79, 79, 40, 79, B_STONE); fill(-79, -64, -79, 79, -62, 79, B_BEDROCK);
         for (int i = 0; i < 260; i++) { int x = (int)(rnd() % 90) - 45, y = (int)(rnd() % 60) - 50, z = (int)(rnd() % 90) - 45, r = 1 + rnd() % 4; for (int a = -r; a <= r; a++) for (int b = -r / 2; b <= r / 2; b++) for (int c = -r; c <= r; c++) if (a * a + 2 * b * b + c * c <= r * r) set_(x + a, y + b, z + c, B_AIR); }

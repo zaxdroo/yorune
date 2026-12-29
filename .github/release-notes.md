@@ -1,18 +1,13 @@
-The camera goes through walls, and XrayBot keeps walking while you're in a menu.
-
-## New
-
-- **CameraNoClip:** in third person the camera goes straight through walls and stays at its full distance, so your view isn't squeezed when you look around in tight places. Its setting "ShowBehind" keeps the game from hiding parts of the world while the camera is behind a wall. You find it in the Visual category.
+CameraNoClip without the lag, and a steadier XrayBot.
 
 ## Fixed
 
-- **XrayBot** no longer gets teleported back when you open a menu or use another window. It now holds real movement keys there, so the game and the world's server agree on where you are. If it stops completely in a menu, turn off "Enable Game Pause" and "Show Pause Menu on Focus Lost" in Minecraft's settings.
+- **CameraNoClip** no longer lags when the camera goes into a wall or when you switch views. The game used to rebuild everything you can see each time; now it doesn't have to.
+- **XrayBot** walks more precisely when the game stutters. It updates its movement every game tick instead of with every picture, so it no longer runs into walls.
 
-## For developers
+If you still notice lag with CameraNoClip, turn off its "ShowBehind" setting and tell me whether that helps.
 
-- The decompiler works again when you give it another game file or output folder.
-
-The bot fix has been tested outside the real game only, so try it in a test world first.
+New in 26.71.6: CameraNoClip itself, and XrayBot keeps walking while you're in a menu or another window.
 
 ## Install
 

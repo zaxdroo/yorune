@@ -25,7 +25,7 @@ class Studio(extras.Play):
         self.stubs[BASE + 0x0026A0] = lambda: self.clock
         self.me = self.mods["CameraNoClip"]
         self.mu.mem_write(self.me + 0x60, b"\1")
-        self.new_world()
+        self.renderer(); self.new_world()
 
     def new_world(self):
         client, minecraft, owner = self.u(BASE + 0x3BA1D0), self.alloc(0x200), self.alloc(0x100)
@@ -48,40 +48,61 @@ class Studio(extras.Play):
     def at(self, key, who): return self.cam[key]["items"] + self.cam[key]["stride"] * self.cam[key]["list"].index(who)
     def place(self, z): self.put_floats(self.at(CAMERA, 7) + 0x48, [0.5, 65.6, z])
     def low(self, who): return round(self.floats(self.at(AVOID, who) + 0x34, 1)[0], 3)
-    def frame(self): self.call(self.u(self.u(self.me) + extras.DRAW), self.me, 0)
     def stop(self): self.call(self.u(self.u(self.me) + extras.DISABLE), self.me)
 
-    def hides(self, asked=1):
+    def frame(self):                                                            # a picture: the module, then the client's hook on hiding, then the game's search
+        self.clock += 60; self.call(self.u(self.u(self.me) + extras.DRAW), self.me, 0)
+        asked = getattr(self, "asked", 1); got = self.hook(asked); self.flips = getattr(self, "flips", 0) + (got != getattr(self, "last", asked)); self.last = got
+
+    def renderer(self):
+        """The game's renderer and its search, which begins where the renderer says the camera is."""
+        self.made = getattr(self, "made", 0) + 1; self.lrp, self.search, table = self.alloc(0x1200), self.alloc(0x300), extras.GAME + 0x30000 + 0x200 * self.made      # class tables are inside the game
+        self.q(self.lrp + 0x9A8, self.search), self.q(self.search, table), self.q(self.search + 8, self.lrp)
+        for i in range(24): self.q(table + 8 * i, extras.GAME + 0x9600)
+        self.q(table + 8, extras.GAME + 0x9500); self.table = table
+        def begin(): s = self.reg(UC_X86_REG_RCX); self.mu.mem_write(s + 0x1CC, bytes(self.mu.mem_read(self.u(s + 8) + 0x654, 12))); return 0
+        if self.made == 1: self.stub(extras.GAME + 0x9500, begin)
+        self.put_floats(self.lrp + 0x654, [0.5, 65.6, 4.5])
+
+    def begins(self):
+        """Where a search begins now."""
+        self.call(self.u(self.u(self.search) + 8), self.search); return [round(v, 2) for v in self.floats(self.search + 0x1CC, 3)]
+
+    def hook(self, asked=1):
         """What the client's culling hook passes on, starting where it asks the module."""
-        out = []
-        end = 0x1800AAF09                                                       # the instruction after the call
-        rsp = 0x1F0000 - 64
-        for r, v in ((UC_X86_REG_RSP, rsp), (UC_X86_REG_RCX, 0x1234), (UC_X86_REG_RDX, asked), (UC_X86_REG_RSI, 99), (UC_X86_REG_RDI, 99)): self.mu.reg_write(r, v)
-        self.mu.emu_start(0x1800AAF04, end, count=100)
-        assert self.reg(UC_X86_REG_RDI) == 0x1234 and self.reg(UC_X86_REG_RSP) == rsp and self.reg(UC_X86_REG_RIP) == end
+        end = 0x1800AAF09; rsp = 0x1F0000 - 64                                  # the instruction after the call
+        for r, v in ((UC_X86_REG_RSP, rsp), (UC_X86_REG_RCX, self.lrp), (UC_X86_REG_RDX, asked), (UC_X86_REG_RSI, 99), (UC_X86_REG_RDI, 99)): self.mu.reg_write(r, v)
+        self.mu.emu_start(0x1800AAF04, end, count=20000)
+        assert self.reg(UC_X86_REG_RDI) == self.lrp and self.reg(UC_X86_REG_RSP) == rsp and self.reg(UC_X86_REG_RIP) == end
         return self.reg(UC_X86_REG_RSI)
 
 
 def module():
     print("The module")
     wall = {(x, y, z): "stone" for x in range(-3, 4) for y in range(60, 70) for z in (3, 4, 5, 6)}
-    w = Studio(wall)
-    check_that("off: nothing is touched and things are hidden as usual", w.low(7) == 0.25 and w.hides() == 1 and w.hides(0) == 0)
+    w = Studio(wall); head, there = [0.5, 65.62, 0.5], [0.5, 65.6, 4.5]
+    check_that("off: nothing is touched", w.low(7) == 0.25 and w.hook(1) == 1 and w.hook(0) == 0 and w.u(w.search) == w.table and w.begins() == there)
     w.frame()
     check_that("every third-person camera may stay at its own distance", w.low(7) == 4.0 and w.low(8) == 4.0)
-    check_that("behind a wall nothing is hidden", w.hides() == 0)
+    check_that("behind a wall the game looks for what can be seen from your head", w.begins() == head)
     w.put_floats(w.at(ORBIT, 7) + 0x30, [6.5]), w.frame()
     check_that("follows when the distance changes, as in a boat", w.low(7) == 6.5 and w.low(8) == 4.0)
     w.place(2.5), w.frame()
-    check_that("goes on for a moment after the wall", w.hides() == 0)
-    w.clock += 600; w.frame()
-    check_that("in the open things are hidden again, which is faster", w.hides() == 1)
-    w.place(0.5), w.frame()
-    check_that("first person: nothing to do", w.hides() == 1)
-    w.place(4.5); w.mu.mem_write(w.me + 0x60, b"\0"); w.frame()
-    check_that("ShowBehind off: hidden as usual, the camera still goes through", w.hides() == 1 and w.low(7) == 6.5)
+    check_that("goes on for a moment after the wall", w.begins() == head)
+    for _ in range(6): w.frame()
+    check_that("in the open it looks from the camera again", w.begins() == there)
+    w.place(0.5); w.frame()
+    check_that("first person: nothing to do", w.begins() == there)
+    w.flips = 0
+    for i in range(300): w.place((4.5, 2.5, 0.5)[i // 10 % 3]); w.frame()
+    check_that(f"in and out of walls and views for 300 pictures: the game's hiding is switched {w.flips} times, so nothing is built anew", w.flips == 0)
+    other = w.search; w.renderer(); w.place(4.5); w.frame()
+    check_that("the game makes a new search: that one is taken, the old one is given back", w.begins() == head and w.u(other) != w.table and w.u(w.u(other) + 8) == extras.GAME + 0x9500)
+    w.mu.mem_write(w.me + 0x60, b"\0"); [w.frame() for _ in range(8)]
+    check_that("ShowBehind off: looks from the camera, which still goes through", w.begins() == there and w.low(7) == 6.5)
+    w.mu.mem_write(w.me + 0x60, b"\1"); w.frame()
     w.stop()
-    check_that("switched off: everything is as it was", w.low(7) == 0.25 and w.low(8) == 0.25 and w.hides() == 1)
+    check_that("switched off: everything is as it was", w.low(7) == 0.25 and w.low(8) == 0.25 and w.u(w.search) == w.table and w.begins() == there)
     w.frame(), w.put_floats(w.at(AVOID, 7) + 0x34, [0.5]), w.stop()
     check_that("a value the game set meanwhile is left alone", w.low(7) == 0.5 and w.low(8) == 0.25)
     w.put_floats(w.at(AVOID, 7) + 0x34, [4.0]), w.put_floats(w.at(ORBIT, 7) + 0x30, [4.0]), w.frame(), w.stop()
@@ -97,7 +118,7 @@ def module():
         check_that(f"{what}: keeps its hands off", bytes(w.mu.mem_read(w.at(AVOID, 7), 0x40)) == before and w.low(8) == 4.0)
     w = Studio(wall); client = w.u(BASE + 0x3BA1D0)
     for what, at in (("no game", client + 0x1E0), ("no player", BASE + 0x3BA1D8)):
-        w.frame(); keep = w.u(at); w.q(at, 0); w.frame(); ok = w.hides() == 1; w.stop(); w.q(at, keep)
+        w.frame(); keep = w.u(at); w.q(at, 0); w.frame(); ok = w.begins() == there; w.stop(); w.q(at, keep)
         check_that(f"{what}: does nothing", ok)
 
 
@@ -151,9 +172,19 @@ class Game:
         return z - 0.5
 
 
+def search(g):
+    """The game's own "begin": does it keep the place where the module changes it?"""
+    H, mu = 0x20000000, g.mu; mu.mem_write(H, bytes(0x8000)); q = lambda a, v: mu.mem_write(a, struct.pack("<Q", v))
+    me, lrp, count = H + 0x1000, H + 0x2000, H + 0x4000; q(me + 8, lrp), q(me + 0x10, count), mu.mem_write(count + 8, struct.pack("<II", 5, 5)), mu.mem_write(me + 0x1B0, b"\1")
+    place = struct.pack("<3f", 12.5, 70.25, -8.75); mu.mem_write(lrp + 0x654, place); sp = 0x2F0000 - 8; mu.mem_write(sp, struct.pack("<Q", 0x7FF00000))
+    mu.reg_write(UC_X86_REG_RSP, sp), mu.reg_write(UC_X86_REG_RCX, me); mu.emu_start(g.base + 0x5CF19F0, 0x7FF00000, count=100000)
+    return mu.reg_read(UC_X86_REG_RIP) == 0x7FF00000 and bytes(mu.mem_read(me + 0x1CC, 12)) == place
+
+
 def game():
     print("The game's own camera code")
     g = Game()
+    check_that("its search keeps the place it begins at where the module changes it", search(g))
     near = g.frames(0.25, wall=2.0); rays = g.rays
     check_that(f"without the module a wall 1.5 blocks behind you pulls the camera in (to {near:.2f})", 0.2 < near < 1.6 and rays >= 8)
     check_that("with it the camera stays 4 blocks away, from the first frame on", all(abs(g.frames(4.0, 2.0, n) - 4.0) < 0.001 for n in (1, 2, 30)))

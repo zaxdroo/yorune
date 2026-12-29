@@ -165,7 +165,7 @@ C_VALUES = {   # name in the C code -> (class, kind)
     "OFF_STATE": ("Actor", "f"), "OFF_REMOVED": ("Actor", "f"), "OFF_SUPPLIES": ("Player", "f"), "OFF_GAME_MODE": ("Player", "f"),
     "OFF_TICKS": ("Actor", "f"), "OFF_HURT": ("Actor", "f"), "OFF_BOX": ("Actor", "f"), "OFF_ROTATION": ("Actor", "f"),
     "OFF_CI_CURSOR_POS": ("ClientInstance", "f"), "OFF_CI_GUI_DATA": ("ClientInstance", "f"), "OFF_MG_CHAT_FILTER": ("MinecraftGame", "f"),
-    "OFF_MG_TEXTURES": ("MinecraftGame", "f"), "OFF_CI_MINECRAFT": ("ClientInstance", "f"), "OFF_CI_SENDER": ("ClientInstance", "f"), "OFF_CI_GUI": ("ClientInstance", "f"),
+    "OFF_MG_TEXTURES": ("MinecraftGame", "f"), "OFF_CI_MINECRAFT": ("ClientInstance", "f"), "OFF_LRP_ORIGIN": ("LevelRendererPlayer", "f"), "OFF_CI_SENDER": ("ClientInstance", "f"), "OFF_CI_GUI": ("ClientInstance", "f"),
     "VT_SWING": ("LocalPlayer", "v"), "VT_SPRINT": ("LocalPlayer", "v"), "VT_ARMOR": ("LocalPlayer", "v"),
     "VT_ATTACK": ("GameMode", "v"), "VT_USE_ITEM": ("GameMode", "v"), "VT_BUILD": ("GameMode", "v"), "VT_RELEASE": ("GameMode", "v"),
     "OFF_PLAYER_CREATIVE": ("Player", "f"), "OFF_DIGGING": ("Player", "f"), "VT_DIG_START": ("GameMode", "v"), "VT_DIG_GO": ("GameMode", "v"), "VT_DIG_STOP": ("GameMode", "v"), "VT_ITEM_DAMAGE": ("Item", "v"), "OFF_MC_REGISTRY": ("Minecraft", "f"), "OFF_LEVEL_HIT": ("Level", "f")}

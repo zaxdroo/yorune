@@ -19,9 +19,9 @@ void extras_register(void *manager);
 __attribute__((naked, section(".text.entry")))
 void extras_entry_table(void) {
     __asm__(".p2align 3\n jmp extras_register\n"
-            /* +0x08: called at the start of the client's hook on "hide what can't be seen" (rcx: renderer, edx: hide or not).
-             * Does the two instructions it stands in for, and answers "don't hide" while the camera is behind a wall. */
-            ".p2align 3\n movl %edx, %esi\n movq %rcx, %rdi\n cmpb $0, g_camera_blocked(%rip)\n je 1f\n xorl %esi, %esi\n 1: ret\n");
+            /* +0x08: called at the start of the client's hook on "hide what can't be seen", each frame (rcx: renderer, edx: how to hide).
+             * Does the two instructions it stands in for. edx stays as it is: each change makes the game build all of that anew. */
+            ".p2align 3\n movl %edx, %esi\n movq %rcx, %rdi\n subq $0x28, %rsp\n call camera_render\n addq $0x28, %rsp\n ret\n");
 }
 
 #include "yorune_shared_26_71.h"
@@ -1142,7 +1142,15 @@ NAME(camera_name, "CameraNoClip")
 #define MC_CAMERA            0x4F6047C7u /* MinecraftCamera::CameraComponent, 0x128 bytes: +0x48 where it is */
 #define CAMERA_NORMAL        0.25f
 
-__attribute__((used)) uint8_t g_camera_blocked;               /* read by extras_entry_table + 8, on the render thread */
+/* What can be seen is found by a search that begins where the camera is and spreads through open space; the game starts one
+ * when you have moved 16 blocks or a block has changed. Inside a wall it would end at once, so then it begins at your head. */
+#define OFF_LRP_ORIGIN       0x654u      /* LevelRendererPlayer: where the camera is */
+#define OFF_SEARCH_FROM      0x1CCu      /* the search: the place it is about to begin at */
+#define SEARCH_COPY          24
+static struct { void **object, **before; void *table[SEARCH_COPY + 1]; uint32_t at; } g_search;
+static float g_camera_head[3];
+static volatile uint8_t g_camera_on, g_camera_blocked;        /* read on the game's drawing threads */
+static int64_t g_camera_looked;
 static struct { uint32_t id; float before, set; } g_cameras[16];
 static int g_camera_count;
 static uint8_t *g_camera_reg;
@@ -1163,8 +1171,52 @@ static uint8_t *camera_avoid(uint8_t *reg, uint32_t id) {
     return smooth >= 0.0f && smooth < 10000.0f && low >= 0.0f && low < 200.0f ? a : 0;
 }
 
+/* Stands in for the search's "begin": lets it, then moves the place. */
+static uint64_t search_begin(uint8_t *self, uint64_t b, uint64_t c, uint64_t d) {
+    typedef uint64_t (*begin_fn)(uint8_t *, uint64_t, uint64_t, uint64_t);
+    uint64_t r = ((begin_fn)g_search.before[1])(self, b, c, d);
+    if (!g_camera_on || !g_camera_blocked || !readable(self, OFF_SEARCH_FROM + 12)) return r;
+    uint8_t *owner = PTR(self, 8);
+    if (!readable(owner, OFF_LRP_ORIGIN + 12)) return r;
+    for (uint32_t i = 0; i < 12; i += 4) if (U32(self, OFF_SEARCH_FROM + i) != U32(owner, OFF_LRP_ORIGIN + i)) return r;      /* not where it is kept */
+    for (uint32_t i = 0; i < 3; i++) F32(self, OFF_SEARCH_FROM + 4 * i) = g_camera_head[i];
+    return r;
+}
+
+static void search_leave(void) {
+    if (g_search.object && readable(g_search.object, 8) && *g_search.object == (void *)(g_search.table + 1)) *g_search.object = g_search.before;
+    g_search.object = 0;
+}
+
+/* Each frame, before the game decides about a search. The search belongs to the renderer and points back at it. */
+__attribute__((used)) void camera_render(uint8_t *renderer) {
+    if (!g_camera_on || !g_camera_blocked || !readable(renderer, 0xB00)) return;
+    uint8_t *search = g_search.at ? PTR(renderer, g_search.at) : 0;
+    if (!readable(search, 0x10) || PTR(search, 8) != renderer) {
+        g_search.at = 0;
+        for (uint32_t at = 0x900; at < 0xB00 && !g_search.at; at += 8) {
+            search = PTR(renderer, at);
+            if (readable(search, OFF_SEARCH_FROM + 12) && PTR(search, 8) == renderer) g_search.at = at;
+        }
+        if (!g_search.at) return;
+    }
+    void **object = (void **)search, **table = *object;
+    if (table == g_search.table + 1) return;
+    uint8_t *game = game_base();
+    uint32_t image = U32(game, U32(game, 0x3C) + 0x50);
+    if (!readable(table - 1, (SEARCH_COPY + 1) * 8) || (uint64_t)((uint8_t *)table - game) >= image || (uint64_t)((uint8_t *)table[1] - game) >= image) return;
+    search_leave();
+    g_search.before = table;
+    for (int i = 0; i <= SEARCH_COPY; i++) g_search.table[i] = table[i - 1];
+    g_search.table[2] = (void *)search_begin;
+    g_search.object = object;
+    *object = g_search.table + 1;
+}
+
 static void camera_stop(void *self) {                         /* everything back, as far as it is still ours */
     (void)self;
+    g_camera_on = 0;
+    search_leave();
     uint8_t *reg = g_camera_count ? camera_registry() : 0;
     for (int i = 0; reg && reg == g_camera_reg && i < g_camera_count; i++) {
         uint8_t *a = camera_avoid(reg, g_cameras[i].id);
@@ -1231,8 +1283,14 @@ static void camera_draw(void *self, void *ctx) {              /* every frame, an
     if (!reg) { g_camera_blocked = 0; return; }
     camera_keep(reg);
     int64_t now = now_ms();
-    if (U8(self, CN_SHOW) && camera_behind(lp, reg)) g_camera_until = now + 500;
+    float *head = (float *)PTR(lp, OFF_STATE);
+    if (now - g_camera_looked >= 50 || now < g_camera_looked) {              /* twenty times a second is plenty */
+        g_camera_looked = now;
+        if (U8(self, CN_SHOW) && camera_behind(lp, reg)) g_camera_until = now + 300;
+    }
+    if (readable(head, 12)) for (int i = 0; i < 3; i++) g_camera_head[i] = head[i];
     g_camera_blocked = U8(self, CN_SHOW) && now < g_camera_until;
+    g_camera_on = 1;
 }
 
 enum { AUTOTOOL, REFILL, SAVER, INFO, ALERT, LOW, CRIT, WTAP, RESET, STRAFE, CRYSTAL, TARGET,
