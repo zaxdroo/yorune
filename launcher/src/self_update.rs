@@ -9,8 +9,8 @@ use std::sync::mpsc::Sender;
 use windows_sys::Win32::Networking::WinHttp::*;
 use windows_sys::Win32::Security::Cryptography::{BCryptHash, BCRYPT_SHA256_ALG_HANDLE};
 
-const LATEST: &str = "https://api.github.com/repos/zaxslikesu456-ship-it/yorune/releases/latest";
-const FILES: &str = "https://github.com/zaxslikesu456-ship-it/yorune/releases/download/";
+const LATEST: &str = "https://api.github.com/repos/zaxdroo/yorune/releases/latest";
+const FILES: &str = "https://github.com/zaxdroo/yorune/releases/download/";
 const MOST: usize = 80 << 20;
 /// Found by make_download.py in the finished program, to be sure the right one is packed.
 #[used]
@@ -331,7 +331,7 @@ mod tests {
     fn answer(tag: &str, url: &str, digest: &str) -> Vec<u8> {
         format!(r#"{{"tag_name":"{tag}","assets":[{{"name":"Yorune-1.zip","browser_download_url":"{url}","digest":{digest}}}]}}"#).into_bytes()
     }
-    const GOOD: &str = "https://github.com/zaxslikesu456-ship-it/yorune/releases/download/v1/Yorune-1.zip";
+    const GOOD: &str = "https://github.com/zaxdroo/yorune/releases/download/v1/Yorune-1.zip";
 
     #[test]
     fn versions() {

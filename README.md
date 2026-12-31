@@ -1,8 +1,8 @@
-<p align="center"><a href="https://zaxslikesu456-ship-it.github.io/yorune/"><img src="docs/assets/social.png" width="820" alt="Yorune, a sleepy cat girl lying under the Yorune logo"></a></p>
+<p align="center"><a href="https://zaxdroo.github.io/yorune/"><img src="docs/assets/social.png" width="820" alt="Yorune, a sleepy cat girl lying under the Yorune logo"></a></p>
 
 Yorune is a free client for Minecraft Bedrock 26.71 on Windows, with its own launcher and in-game menu.
 
-**[Website and download](https://zaxslikesu456-ship-it.github.io/yorune/)**
+**[Website and download](https://zaxdroo.github.io/yorune/)**
 
 ## Use it
 

@@ -19,4 +19,4 @@ If your launcher has an Updates tab, get it there. Otherwise:
 
 Many modules are cheats and can get you banned on public servers. The launcher isn't signed, so Windows may warn you the first time. The client is made for Minecraft 26.71.
 
-Credits and licence (CC BY-NC 4.0) are in [CREDITS.md](https://github.com/zaxslikesu456-ship-it/yorune/blob/main/CREDITS.md). Not affiliated with Mojang or Microsoft.
+Credits and licence (CC BY-NC 4.0) are in [CREDITS.md](https://github.com/zaxdroo/yorune/blob/main/CREDITS.md). Not affiliated with Mojang or Microsoft.
