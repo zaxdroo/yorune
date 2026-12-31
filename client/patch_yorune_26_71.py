@@ -421,6 +421,10 @@ NULL_SAFETY_GUARDS = [
     (0x180139D63, "4881c148040000", "ClientInstance view matrix +0x448 (ItemESP)"),
     # Login builder handler, with CustomSkin on: the skin is one pointer away now, not two, and its flags moved (the
     # game sends TrustedSkin when byte +0x1e8 is 2, PremiumSkin from +0x1e9)
+    # Actor::getAttribute compares names, and the game keeps those as {hash, text, length} now, not as a std::string: it never
+    # found any, so health and hunger could not be read (seen in the running game on 2026-12-30: -1 for everyone)
+    (0x18007A2B2, "483b7218", "Actor::getAttribute: length of the attribute's name +0x18"),
+    (0x18007A2BD, "ebc6", "Actor::getAttribute: the text is always behind a pointer"),
     (0x1800A95A0, "4889f7", "login handler: skin object is reached directly (mov rdi, [rsi] -> mov rdi, rsi)"),
     (0x1800A95A8, "c687e801000002", "SerializedSkin trusted flag +0x1e8"),
     (0x1800A95AF, "0f1f00", "login handler: skin object is reached directly (mov rsi, [rsi] -> nop)"),
@@ -1684,7 +1688,7 @@ def main():
         cgui_raw = f.read()
     assert OLD_NAME.upper() not in cgui_raw.upper(), "menu blob is out of date, run build_menu.sh"
     CGUI_VA = HBEXT_VA + HBEXT_SIZE  # 0x428000
-    CGUI_SIZE = 0x78000              # the menu, the extra modules at 0x34000, the bots at 0x40000, your own modules at 0x60000 and drawings for the menu at 0x70000 (the build scripts check that they do not meet)
+    CGUI_SIZE = 0xC8000              # the Seed tab at 0xA8000, the menu, the extra modules at 0x34000, signposts to the bots at 0x40000, your own modules at 0x60000, drawings for the menu at 0x70000 and the bots at 0x78000 (the build scripts check that they do not meet)
     assert len(cgui_raw) <= CGUI_SIZE, f"clickgui_sidebar_26_71.bin too large: {len(cgui_raw)}"
     cgui_padded = bytearray(cgui_raw + b"\x00" * (CGUI_SIZE - len(cgui_raw)))
 
@@ -1696,11 +1700,14 @@ def main():
     assert EXTRAS_OFF + len(extras) <= CGUI_SIZE, "extra modules do not fit"
     cgui_padded[EXTRAS_OFF:EXTRAS_OFF + len(extras)] = extras
     # BaseFinder and XrayBot (yorune_bots_26_71.c, build_bots.sh)
-    BOTS_OFF = 0x40000
+    SEED_OFF = 0xA8000
+    BOTS_OFF, BOTS_SIGNS = 0x78000, 0x40000                                 # the bots outgrew their old place: what calls them there is sent on
     with open(os.path.join(WORKSPACE, "yorune_bots_26_71.bin"), "rb") as f:
         bots = f.read()
     OWN_OFF = 0x60000
-    assert EXTRAS_OFF + len(extras) <= BOTS_OFF and BOTS_OFF + len(bots) <= OWN_OFF, "the bots do not fit"
+    assert EXTRAS_OFF + len(extras) <= BOTS_SIGNS and BOTS_OFF + len(bots) <= SEED_OFF, "the bots do not fit"
+    for entry in (0, 8, 0x10):
+        cgui_padded[BOTS_SIGNS + entry:BOTS_SIGNS + entry + 5] = b"\xE9" + struct.pack("<i", BOTS_OFF - BOTS_SIGNS - 5)
     cgui_padded[BOTS_OFF:BOTS_OFF + len(bots)] = bots
     # the modules you write yourself in the launcher (yorune_own_26_71.c, build_own.sh)
     with open(os.path.join(WORKSPACE, "yorune_own_26_71.bin"), "rb") as f:
@@ -1709,8 +1716,13 @@ def main():
     assert OWN_OFF + len(own) <= ART_OFF, "your own modules do not fit"
     with open(os.path.join(WORKSPACE, "clickgui_sidebar_26_71_art.bin"), "rb") as f:
         art = f.read()
-    assert ART_OFF + len(art) <= CGUI_SIZE, "the drawings do not fit"
+    assert ART_OFF + len(art) <= BOTS_OFF, "the drawings do not fit"
     cgui_padded[ART_OFF:ART_OFF + len(art)] = art
+    # the menu's Seed tab, and its words in all languages (seedmenu_26_71.h, build_menu.sh)
+    with open(os.path.join(WORKSPACE, "clickgui_sidebar_26_71_seed.bin"), "rb") as f:
+        seed = f.read()
+    assert SEED_OFF + len(seed) <= CGUI_SIZE, "the Seed tab does not fit"
+    cgui_padded[SEED_OFF:SEED_OFF + len(seed)] = seed
     cgui_padded[OWN_OFF:OWN_OFF + len(own)] = own
     reg_va = 0x1801EC773
     patch_bytes(
@@ -1718,6 +1730,16 @@ def main():
         b"\xE8" + struct.pack("<i", (B_BASE + HBEXT_VA + 0x80) - (reg_va + 5)),
         b"\xE8" + struct.pack("<i", (B_BASE + CGUI_VA + OWN_OFF) - (reg_va + 5)),
         "ModuleManager::initModules tail -> own_register (which first runs bots_register, extras_register and automace_register) @ 0x1801ec773",
+        manifest["null_safety_guards"],
+    )
+
+    # LocalPlayer::applyTurnDelta is gone from the game: Aimbot, BowAimbot and AntiAFK turn the camera itself (cameraturn_26_71.h)
+    turn_va = 0x18007A9F0
+    patch_bytes(
+        buf, reloc_ranges, va_to_file_off(pe, turn_va),
+        bytes.fromhex("5556574883ec30"),
+        b"\xE9" + struct.pack("<i", (B_BASE + CGUI_VA + BOTS_OFF + 8) - (turn_va + 5)) + b"\x90" * 2,
+        "LocalPlayer::applyTurnDelta -> turn_camera @ 0x18007a9f0",
         manifest["null_safety_guards"],
     )
 

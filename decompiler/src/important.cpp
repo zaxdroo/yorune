@@ -140,8 +140,28 @@ static void parents(const Image &img, const Finder &finder, Important &found, co
     for (; next < names.size(); next++) found.missing.push_back(names[next] + " - parent constructor not found");
 }
 
+// The same for a table that was found without its constructor: look for the functions that store it. The destructor does
+// too, and also goes on to the parent's, so either will do; the one that gets furthest is used.
+static void parentsOf(const Image &img, const Finder &finder, Important &found, const std::string &child, const std::vector<std::string> &names) {
+    const Important::Table *known = found.table(child);
+    if (!known) return;
+    const Important::Table table = *known;
+    std::set<uint32_t> functions;
+    for (uint32_t at : finder.pointingAt(table.rva)) functions.insert(finder.owner(at));
+    Important best;
+    for (uint32_t f : functions) {
+        if (!f || storedTable(img, finder, f).first != table.rva) continue;
+        Important tried;
+        parents(img, finder, tried, table, f, names);
+        if (tried.tables.size() > best.tables.size()) best = tried;
+    }
+    for (const Important::Table &t : best.tables)
+        if (!found.table(t.name)) found.tables.push_back(t);
+    for (size_t i = best.tables.size(); i < names.size(); i++) found.missing.push_back(names[i] + " - parent constructor not found");
+}
+
 Important findImportant(const Image &img, Finder &finder, const std::string &path, const Known &known) {
-    struct Rule { std::string name, kind, data; Pattern pattern; std::vector<uint32_t> at; };
+    struct Rule { std::string name, kind, data; Pattern pattern; std::vector<uint32_t> at; std::string near; int away = 0; bool anywhere = false; };
     Important found;
     std::vector<Rule> rules;
     std::ifstream in(path);
@@ -158,7 +178,15 @@ Important findImportant(const Image &img, Finder &finder, const std::string &pat
         r.name = trim(line.substr(0, one));
         r.kind = trim(line.substr(one + 1, two - one - 1));
         r.data = trim(line.substr(two + 1));
-        if ((r.kind == "table" || r.kind == "func" || r.kind == "virtual" || r.kind == "field") && r.data.find('{') == std::string::npos && !Pattern::parse(r.data, r.pattern)) {
+        if (r.kind == "beside" || r.kind == "callee") {
+            std::istringstream words(r.data);
+            words >> r.near;
+            if (r.kind == "beside") words >> r.away;
+            std::getline(words, r.data);
+            r.data = trim(r.data);
+            if (r.data.compare(0, 3, "...") == 0) { r.anywhere = true; r.data = trim(r.data.substr(3)); }
+        }
+        if ((r.kind == "table" || r.kind == "func" || r.kind == "virtual" || r.kind == "beside" || r.kind == "callee" || r.kind == "field") && r.data.find('{') == std::string::npos && !Pattern::parse(r.data, r.pattern)) {
             found.missing.push_back(r.name + " - unreadable pattern");
             continue;
         }
@@ -174,14 +202,29 @@ Important findImportant(const Image &img, Finder &finder, const std::string &pat
     auto miss = [&](const Rule &r, const std::string &why) { found.missing.push_back(r.name + " - " + why); };
     auto found_or_not = [&](const Rule &r) { miss(r, r.at.empty() ? "not found (the game changed here)" : "matches several places"); };
 
+    // Several lines with one name are tried in turn; it is only missing when none of them fits.
+    auto hasFunction = [&](const std::string &name) {
+        return std::any_of(found.functions.begin(), found.functions.end(), [&](auto &f) { return f.name == name; });
+    };
+
+    auto fits = [&](const Pattern &p, uint32_t rva) {
+        for (size_t i = 0; i < p.bytes.size(); i++)
+            if (p.mask[i] && img.read<uint8_t>(rva + (uint32_t)i) != p.bytes[i]) return false;
+        return true;
+    };
+    auto name = [&](const std::string &name, uint32_t rva, const char *how) {
+        Func &f = finder.funcs[rva];
+        f.name = name;
+        f.how = how;
+        found.functions.push_back({name, rva});
+    };
+
     // functions first: a class can be picked out by a function it holds
     for (const Rule &r : rules)
         if (r.kind == "func") {
+            if (hasFunction(r.name)) continue;
             if (r.at.size() != 1) { found_or_not(r); continue; }
-            Func &f = finder.funcs[r.at[0]];
-            f.name = r.name;
-            f.how = "signature";
-            found.functions.push_back({r.name, r.at[0]});
+            name(r.name, r.at[0], "signature");
         }
 
     for (const Rule &r : rules) {
@@ -216,28 +259,34 @@ Important findImportant(const Image &img, Finder &finder, const std::string &pat
     }
 
     addKnownTables(finder, found, known);
+    for (const Rule &r : rules)
+        if (r.kind == "parents") {
+            std::istringstream words(r.data);
+            std::vector<std::string> names;
+            for (std::string w; words >> w;) names.push_back(w);
+            bool any = false;
+            for (auto &n : names) any |= found.table(n) != nullptr;
+            if (!any) parentsOf(img, finder, found, r.name, names);
+        }
 
     for (const Rule &r : rules) {
-        if (r.kind != "virtual") continue;
+        if (r.kind != "virtual" || hasFunction(r.name)) continue;
         const Important::Table *t = found.table(r.name.substr(0, r.name.find("::")));
         if (!t) { miss(r, "class table not found"); continue; }
         std::set<uint32_t> hits;
         for (uint32_t slot = 0; slot < t->slots; slot++) {
-            uint32_t rva = finder.tableEntry(t->rva, slot), i = 0;
-            while (i < r.pattern.bytes.size() && (!r.pattern.mask[i] || img.read<uint8_t>(rva + i) == r.pattern.bytes[i])) i++;
-            if (i == r.pattern.bytes.size()) hits.insert(rva);
+            uint32_t rva = finder.tableEntry(t->rva, slot);
+            if (fits(r.pattern, rva)) hits.insert(rva);
         }
         if (hits.size() != 1) { miss(r, hits.empty() ? "no function of the class matches" : "several functions of the class match"); continue; }
-        Func &f = finder.funcs[*hits.begin()];
-        f.name = r.name;
-        f.how = "signature";
-        found.functions.push_back({r.name, *hits.begin()});
+        name(r.name, *hits.begin(), "signature");
     }
 
     for (const Rule &r : rules) {
         size_t dot = r.name.find('.');
         if ((r.kind != "field" && r.kind != "slot") || r.data.find('{') != std::string::npos) continue;
         std::string owner = r.name.substr(0, dot), name = dot == std::string::npos ? "" : r.name.substr(dot + 1);
+        if (found.field(owner, name)) continue;
         if (r.kind == "field") {
             if (r.at.empty() || r.pattern.capture < 0) { found_or_not(r); continue; }
             std::set<uint32_t> values;
@@ -277,6 +326,7 @@ Important findImportant(const Image &img, Finder &finder, const std::string &pat
     for (const Rule &r : rules) {
         size_t dot = r.name.find('.');
         if (r.kind != "field" || r.data.find('{') == std::string::npos || dot == std::string::npos) continue;
+        if (found.field(r.name.substr(0, dot), r.name.substr(dot + 1))) continue;
         std::string text = r.data, rest, needs;
         for (size_t open; (open = text.find('{')) != std::string::npos && needs.empty();) {
             size_t close = text.find('}', open);
@@ -318,6 +368,54 @@ Important findImportant(const Image &img, Finder &finder, const std::string &pat
         if (best->second < all) found.notes.push_back(r.name + " - " + std::to_string(best->second) + " of " + std::to_string(all) + " places in the code say +" + hex(best->first) + ", which is used");
         found.fields.push_back({r.name.substr(0, dot), r.name.substr(dot + 1), "read from code", best->first});
     }
+
+    // functions known by their place in the class: so many slots from another one, or the slot code calls
+    for (const Rule &r : rules) {
+        if ((r.kind != "beside" && r.kind != "called" && r.kind != "callee") || hasFunction(r.name)) continue;
+        if (r.kind == "callee") {
+            uint32_t from = 0, avail = 0;
+            for (const Important::Function &f : found.functions)
+                if (f.name == r.near) from = f.rva;
+            const uint8_t *c = from ? img.at(from, &avail) : nullptr;
+            std::set<uint32_t> hits;
+            for (uint32_t i = 0; c && i + 5 <= std::min<uint32_t>(avail, 0x3000); i++) {
+                if (c[i] != 0xE8 || finder.owner(from + i) != from) continue;
+                int32_t rel;
+                std::memcpy(&rel, c + i + 1, 4);
+                uint32_t target = from + i + 5 + (uint32_t)rel;
+                if (finder.funcs.count(target) && fits(r.pattern, target)) hits.insert(target);
+            }
+            if (hits.size() == 1) name(r.name, *hits.begin(), "called by a known function");
+            else miss(r, !from ? "needs " + r.near : r.near + (hits.empty() ? " calls nothing like it" : " calls several like it"));
+            continue;
+        }
+        const Important::Table *t = found.table(r.name.substr(0, r.name.find("::")));
+        if (!t) { miss(r, "class table not found"); continue; }
+        uint32_t slot = t->slots;
+        if (r.kind == "called") {
+            if (const Important::Field *f = found.field(r.data.substr(0, r.data.find('.')), r.data.substr(r.data.find('.') + 1))) slot = f->offset / 8;
+        } else
+            for (const Important::Function &f : found.functions)
+                for (uint32_t i = 0; f.name == r.near && i < t->slots && slot == t->slots; i++)
+                    if (finder.tableEntry(t->rva, i) == f.rva) slot = i + r.away;
+        if (slot >= t->slots) { miss(r, "needs " + (r.kind == "called" ? r.data : r.near)); continue; }
+        uint32_t rva = finder.tableEntry(t->rva, slot), last = 0;
+        auto f = finder.funcs.find(rva);
+        if (r.anywhere && f != finder.funcs.end() && f->second.end > rva + r.pattern.bytes.size())
+            last = f->second.end - rva - (uint32_t)r.pattern.bytes.size();
+        bool same = false;
+        for (uint32_t from = 0; from <= last && !same; from++) same = fits(r.pattern, rva + from);
+        if (!same) { miss(r, "the function in slot " + std::to_string(slot) + " does something else"); continue; }
+        name(r.name, rva, "its place in the class");
+    }
+
+    std::set<std::string> told;
+    found.missing.erase(std::remove_if(found.missing.begin(), found.missing.end(), [&](const std::string &m) {
+        std::string name = m.substr(0, m.find(" - "));
+        size_t dot = name.find('.');
+        bool have = hasFunction(name) || found.table(name) || (dot != std::string::npos && found.field(name.substr(0, dot), name.substr(dot + 1)));
+        return have || !told.insert(name).second;
+    }), found.missing.end());
 
     // a function's place in its class's table is how code calls it
     for (const Important::Function &f : found.functions) {

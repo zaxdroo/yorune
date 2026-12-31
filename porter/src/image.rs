@@ -15,6 +15,8 @@ pub struct Image {
     pub sections: Vec<Section>,
     /// Start and end of every function in the unwind table, sorted.
     pub functions: Vec<(u32, u32)>,
+    /// When it was built and how big it is in memory: which game this is exactly.
+    pub stamp: (u32, u32),
 }
 
 fn u16_at(d: &[u8], o: usize) -> Option<u16> {
@@ -54,7 +56,7 @@ impl Image {
                 raw: u32_at(d, o + 20)?,
             });
         }
-        let mut image = Image { base, sections, functions: Vec::new(), data };
+        let mut image = Image { base, sections, functions: Vec::new(), stamp: (u32_at(d, pe + 8)?, u32_at(d, pe + 80)?), data };
         let table = image.read(pdata, pdata_size as usize)?.to_vec();
         for e in table.chunks_exact(12) {
             let (start, end) = (u32_at(e, 0)?, u32_at(e, 4)?);
@@ -65,6 +67,15 @@ impl Image {
         image.functions.sort_unstable();
         image.functions.dedup_by_key(|f| f.0);
         (!image.functions.is_empty()).then_some(image)
+    }
+
+    /// The version in the program file's own details, such as 1.26.71.1. A Preview shown as 1.27.22 says 1.27.0.22 there.
+    pub fn file_version(&self) -> Option<[u32; 4]> {
+        let s = self.sections.iter().find(|s| s.name == ".rsrc")?;
+        let data = self.read_up_to(s.rva, s.raw_size as usize);
+        let at = data.windows(4).step_by(4).position(|w| w == [0xBD, 0x04, 0xEF, 0xFE])? * 4;
+        let (high, low) = (u32_at(data, at + 8)?, u32_at(data, at + 12)?);
+        Some([high >> 16, high & 0xFFFF, low >> 16, low & 0xFFFF])
     }
 
     fn section(&self, rva: u32) -> Option<&Section> {

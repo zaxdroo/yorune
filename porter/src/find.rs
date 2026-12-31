@@ -36,6 +36,8 @@ pub struct Found {
     /// where each old function is now
     pub places: Vec<Option<u32>>,
     pub tables: Vec<Option<(u32, usize)>>,
+    /// The game's version as its program file has it: that is where the client looks.
+    pub file_version: Option<[u32; 4]>,
 }
 
 struct Quick(Vec<u64>);
@@ -127,6 +129,8 @@ pub struct Scan {
     pub pointers: HashMap<u32, u32>,
     /// plain numbers from the wanted list that the code contains
     pub keys: HashSet<u32>,
+    /// for those that are keys of the game's store: how many bytes one of what it keeps there takes, if the code shows it
+    pub sizes: Vec<(u32, u32)>,
 }
 
 /// One pass over the whole game, looking for the rare instruction groups of every wanted function.
@@ -144,15 +148,38 @@ pub fn scan(image: &Image, shapes: &[Vec<u64>], keys: &HashSet<u32>, done: &(dyn
         best: Vec<Vec<(f32, u32)>>,
         heads: HashMap<u32, u32>,
         keys: HashSet<u32>,
+        sizes: BTreeMap<(u32, u32), u32>,
         hits: Vec<u64>,
         count: HashMap<u32, u32>,
     }
     let states = every_function(
         image,
         done,
-        || State { best: vec![Vec::new(); shapes.len()], heads: HashMap::new(), keys: HashSet::new(), hits: Vec::new(), count: HashMap::new() },
+        || State { best: vec![Vec::new(); shapes.len()], heads: HashMap::new(), keys: HashSet::new(), sizes: BTreeMap::new(), hits: Vec::new(), count: HashMap::new() },
         |s, start, code| {
+            // Things are stored in pages of 128: "look up this key", "its place & 127", "times the size".
+            let (mut asked, mut left, mut place) = (0, 0u32, false);
             for step in code {
+                let ins = &step.ins;
+                if let Some(key) = (0..ins.op_count()).filter(|&o| ins.op_kind(o) == OpKind::Immediate32).map(|_| ins.immediate32()).find(|k| keys.contains(k)) {
+                    (asked, left, place) = (key, 80, false);
+                } else if left > 0 {
+                    left -= 1;
+                    let number = (ins.op_count() > 1).then(|| read(image, step, Read::Number, start)).flatten();
+                    match ins.mnemonic() {
+                        iced_x86::Mnemonic::And if number == Some(0x7F) => place = true,
+                        iced_x86::Mnemonic::Imul if place && ins.op_count() == 3 => {
+                            if let Some(n) = number {
+                                *s.sizes.entry((asked, n)).or_default() += 1;
+                            }
+                            left = 0;
+                        }
+                        // a small one, worked out in another way
+                        iced_x86::Mnemonic::Shl | iced_x86::Mnemonic::Lea if place => left = 0,
+                        _ if place && ins.memory_index() != iced_x86::Register::None && ins.memory_index_scale() > 1 => left = 0,
+                        _ => {}
+                    }
+                }
                 if step.ins.mnemonic() == iced_x86::Mnemonic::Lea && step.ins.is_ip_rel_memory_operand() {
                     let at = step.rva(image);
                     let head = step.ins.ip_rel_memory_address().wrapping_sub(image.base) as u32;
@@ -183,8 +210,10 @@ pub fn scan(image: &Image, shapes: &[Vec<u64>], keys: &HashSet<u32>, done: &(dyn
     let mut best = vec![Vec::new(); shapes.len()];
     let mut pointers: HashMap<u32, u32> = HashMap::new();
     let mut present = HashSet::new();
+    let mut seen: BTreeMap<u32, BTreeMap<u32, u32>> = BTreeMap::new();
     for s in states {
         present.extend(s.keys);
+        s.sizes.into_iter().for_each(|((key, size), n)| *seen.entry(key).or_default().entry(size).or_default() += n);
         for (all, some) in best.iter_mut().zip(s.best) {
             for b in some {
                 keep(all, b);
@@ -197,7 +226,11 @@ pub fn scan(image: &Image, shapes: &[Vec<u64>], keys: &HashSet<u32>, done: &(dyn
     pointers.retain(|&h, _| h % 8 == 0 && image.pointer(h).is_some_and(|p| image.is_code(p)));
     let mut heads: Vec<u32> = pointers.keys().copied().collect();
     heads.sort_unstable();
-    Scan { best, heads, pointers, keys: present }
+    let sizes = seen.into_iter().filter_map(|(key, votes)| {
+        let (&size, &n) = votes.iter().max_by_key(|v| v.1)?;
+        (n >= 5 && n * 5 >= votes.values().sum::<u32>() * 3).then_some((key, size))
+    }).collect();
+    Scan { best, heads, pointers, keys: present, sizes }
 }
 
 fn keep(best: &mut Vec<(f32, u32)>, new: (f32, u32)) {
@@ -219,6 +252,107 @@ fn compare(old: &[u16], image: &Image, start: u32) -> Match {
     let new = tokens(&steps);
     let map = align(old, &new);
     Match { start, likeness: likeness(&map, new.len()), lead: 1.0, map, steps }
+}
+
+/// For developers: what every clue of one value says, and how well its functions fit.
+pub fn why(image: &Image, port: &Port, ids: &[&str]) {
+    let old: Vec<Vec<u16>> = port.shapes.iter().map(|s| s.tokens.words()).collect();
+    let rare: Vec<Vec<u64>> = port.shapes.iter().zip(&old).map(|(s, t)| rare_grams(t, &s.rare.words())).collect();
+    let scan = scan(image, &rare, &HashSet::new(), &|_| {});
+    for w in port.wants.iter().filter(|w| ids.contains(&w.id.as_str())) {
+        println!("== {} {} {:#x} slot {:?} points {:?}", w.id, w.name, w.old, w.slot.map(|(t, n)| (&port.tables[t as usize].name, n)), w.points.map(|t| &port.tables[t as usize].name));
+        for c in &w.clues {
+            let i = c.shape as usize;
+            println!("  clue {:?} add {} at step {} of {} steps, twin {:.2}", c.read, c.add, c.step, old[i].len(), port.shapes[i].twin);
+            let mut fits: Vec<Match> = scan.best[i].iter().map(|&(_, f)| compare(&old[i], image, f)).collect();
+            fits.sort_by(|a, b| b.likeness.total_cmp(&a.likeness));
+            for m in fits.iter().take(3) {
+                let step = if c.read == Read::Start { m.steps.first() } else { m.map[c.step as usize].map(|j| &m.steps[j as usize]) };
+                let v = step.and_then(|s| read(image, s, c.read, m.start)).map(|v| v.wrapping_add_signed(c.add));
+                println!("    {:#x} likeness {:.2} of {} steps, settled {:.2} -> {:x?}", m.start, m.likeness, m.steps.len(), settled(&m.map, c.step as usize), v);
+            }
+        }
+    }
+}
+
+/// For developers: the functions around one place in a class table, and where they went.
+pub fn why_slot(image: &Image, port: &Port, found: &Found, table: u32, slot: u32) {
+    let (t, Some((head, _))) = (&port.tables[table as usize], found.tables[table as usize]) else { return println!("  no table") };
+    let old: Vec<Vec<u16>> = port.shapes.iter().map(|s| s.tokens.words()).collect();
+    let len = table_length(image, head, t.slots.len() + 48);
+    let lined = line_up(image, &old, t, head, len, &mut HashMap::new());
+    println!("  table {} of {} at {head:#x}, {len} long; score {:.1}", t.name, t.slots.len(), lined.score);
+    for i in slot.saturating_sub(7)..(slot + 8).min(t.slots.len() as u32) {
+        let o = &old[t.slots[i as usize] as usize];
+        let near: Vec<String> = (i.saturating_sub(1)..(i + 6).min(len as u32)).filter_map(|j| {
+            let l = compare(o, image, image.pointer(head + 8 * j)?);
+            (l.likeness >= 0.35).then(|| format!("{j}:{:.2}/{}", l.likeness, l.steps.len()))
+        }).collect();
+        println!("  {} {i} ({} steps, {:x}) -> {:?} odd {}   {}", if i == slot { ">" } else { " " }, o.len(), t.marks[i as usize], lined.slots[i as usize], lined.odd[i as usize], near.join(" "));
+    }
+}
+
+/// Which offset of an object became which: (old, new, how many functions say so), from every function of its class that is
+/// still recognisable. Fields keep their order, so what does not fit in between the others is left out.
+fn moved_fields(image: &Image, old: &[Vec<u16>], table: &Table, lined: &Lined) -> Vec<(u32, u32, u32)> {
+    let mut votes: BTreeMap<(u32, u32), u32> = BTreeMap::new();
+    let mut seen = HashSet::new();
+    for (slot, fields) in table.fields.iter().enumerate().filter(|f| !f.1.is_empty()) {
+        let Some((new, true)) = lined.slots[slot] else { continue };
+        let Some(f) = image.pointer(lined.head + 8 * new).filter(|&f| seen.insert((table.slots[slot], f))) else { continue };
+        let m = compare(&old[table.slots[slot] as usize], image, f);
+        if m.likeness < 0.5 {
+            continue;
+        }
+        let now: HashMap<usize, u32> = crate::make::own_fields(&m.steps).into_iter().collect();
+        for &(step, was) in fields {
+            let is = m.map.get(step as usize).copied().flatten().and_then(|j| now.get(&(j as usize)));
+            if let Some(&is) = is {
+                *votes.entry((was, is)).or_default() += 1;
+            }
+        }
+    }
+    // the heaviest chain that rises on both sides
+    let all: Vec<(u32, u32, u32)> = votes.into_iter().map(|((a, b), n)| (a, b, n)).collect();
+    let mut best: Vec<(u32, Option<usize>)> = Vec::with_capacity(all.len());
+    for (i, x) in all.iter().enumerate() {
+        let before = (0..i).filter(|&k| all[k].0 < x.0 && all[k].1 < x.1).max_by_key(|&k| (best[k].0, k));
+        best.push((x.2 + before.map_or(0, |k| best[k].0), before));
+    }
+    let mut chain = Vec::new();
+    let mut at = (0..all.len()).max_by_key(|&k| best[k].0);
+    while let Some(k) = at {
+        chain.push(all[k]);
+        at = best[k].1;
+    }
+    chain.reverse();
+    chain
+}
+
+/// Where a field is now, judged by the rest of its object: (offset, seen itself).
+fn by_object(moves: &[(u32, u32, u32)], old: u32) -> Option<(u32, bool)> {
+    if moves.len() < 8 {
+        return None;
+    }
+    let i = moves.partition_point(|m| m.0 < old);
+    let shift = |m: &(u32, u32, u32)| m.1 as i64 - m.0 as i64;
+    // One function alone may be mistaken: then what is around it has to agree.
+    let around = (i >= 2).then(|| shift(&moves[i - 1]) == shift(&moves[i - 2])).unwrap_or(false).then(|| shift(&moves[i - 1]));
+    match moves.get(i) {
+        Some(m) if m.0 == old => {
+            let next = moves.get(i + 1).map(shift);
+            (m.2 >= 2 || around == Some(shift(m)) || next == Some(shift(m))).then_some((m.1, true))
+        }
+        Some(m) if i > 0 && shift(m) == shift(&moves[i - 1]) => Some(((old as i64 + shift(m)) as u32, false)),
+        _ => None,
+    }
+}
+
+/// How much a match counts. A near copy elsewhere in the game makes it worth less. A long function that nothing else comes
+/// close to is the right one, even when a good part of it was changed.
+fn worth(m: &Match, old: usize) -> f32 {
+    let clear = old >= 120 && m.steps.len() >= 120 && m.likeness >= 0.6 && m.lead >= 0.35;
+    if clear { m.likeness.max(0.85) } else { m.likeness * (0.6 + 2.0 * m.lead).min(1.0) }
 }
 
 /// Is this instruction surrounded by others that also match? Then it is the same one.
@@ -271,6 +405,8 @@ struct Lined {
     head: u32,
     new_len: usize,
     slots: Vec<Option<(u32, bool)>>,
+    odd: Vec<bool>, // seems to have moved while nothing around it did
+    order: Vec<Option<u32>>, // for those that match nothing: where they are by the order of the table
 }
 
 /// Tables can follow each other without a gap, so this may run into the next one. That does no harm: order decides.
@@ -381,7 +517,40 @@ fn line_up(image: &Image, old: &[Vec<u16>], class: &Table, head: u32, len: usize
             s.1 = sure;
         }
     }
-    Lined { score, head, new_len: m, slots }
+    // Two neighbours can seem to have changed places, when the compiler put a small function into another one or took it out.
+    // If everything around has moved by one amount and a single slot by another, that slot cannot be trusted.
+    let near = |slots: &[Option<(u32, bool)>], k: &mut dyn Iterator<Item = usize>| -> Vec<i64> {
+        k.filter_map(|k| slots[k].filter(|s| s.1).map(|s| s.0 as i64 - k as i64)).take(3).collect()
+    };
+    let odd: Vec<bool> = (0..n)
+        .map(|i| {
+            let Some((j, _)) = slots[i] else { return false };
+            let (before, after) = (near(&slots, &mut (0..i).rev()), near(&slots, &mut (i + 1..n)));
+            let around = before.first().filter(|&&d| before.len() == 3 && after.len() == 3 && before.iter().chain(&after).all(|&x| x == d));
+            around.is_some_and(|&d| d != j as i64 - i as i64)
+        })
+        .collect();
+    for (s, _) in slots.iter_mut().zip(&odd).filter(|x| *x.1) {
+        *s = None;
+    }
+    // What was written anew matches nothing. When the table around it did not change, it is still in its old place;
+    // something of it, or of what is right next to it, has to be recognisable.
+    let mut order: Vec<Option<u32>> = vec![None; n];
+    for i in (0..n).filter(|&i| slots[i].is_none()) {
+        let (before, after) = (near(&slots, &mut (0..i).rev()), near(&slots, &mut (i + 1..n)));
+        let Some(&d) = before.first() else { continue };
+        let same = before.len() == 3 && after.len() == 3 && before.iter().chain(&after).all(|&x| x == d);
+        let j = i as i64 + d;
+        if !same || j < 0 || j >= m as i64 || slots.iter().flatten().any(|s| s.0 as i64 == j) {
+            continue;
+        }
+        let beside = |k: usize| k < n && slots[k].is_some_and(|s| s.1);
+        let l = likeness(&align(&short(&old[table[i] as usize]), &new[j as usize].0), new[j as usize].0.len());
+        if l >= 0.3 || i > 0 && beside(i - 1) && beside(i + 1) {
+            order[i] = Some(j as u32);
+        }
+    }
+    Lined { score, head, new_len: m, slots, odd, order }
 }
 
 pub fn find(image: &Image, port: &Port, done: &(dyn Fn(f32) + Sync)) -> Found {
@@ -475,6 +644,10 @@ pub fn find(image: &Image, port: &Port, done: &(dyn Fn(f32) + Sync)) -> Found {
             }
         }
     }
+    let moves: Vec<Vec<(u32, u32, u32)>> = on_all_cores(port.tables.len(), &|_| {}, |t| match &lined[t] {
+        Some(lined) => moved_fields(image, &old, &port.tables[t], lined),
+        None => Vec::new(),
+    });
     done(0.95);
 
     // ---- let every clue vote
@@ -483,8 +656,17 @@ pub fn find(image: &Image, port: &Port, done: &(dyn Fn(f32) + Sync)) -> Found {
     for want in &port.wants {
         if want.kind == Kind::Key {
             let here = scan.keys.contains(&want.old);
-            values.push(here.then_some(Value { value: want.old, agree: 1, against: 0, weight: 1.0, guessed: false }));
-            reasons.push(if here { "" } else { "the game no longer has it" });
+            let size = |list: &[(u32, u32)]| list.iter().find(|s| s.0 == want.old).map(|s| s.1);
+            let moves = port.wants.iter().any(|w| w.size_of == Some(want.old)); // the client knows how to go along with it
+            let grown = !moves && size(&port.sizes).is_some_and(|old| size(&scan.sizes).is_some_and(|new| new != old));
+            values.push((here && !grown).then_some(Value { value: want.old, agree: 1, against: 0, weight: 1.0, guessed: false }));
+            reasons.push(if grown { "it has another size now" } else if here { "" } else { "the game no longer has it" });
+            continue;
+        }
+        if let Some(key) = want.size_of {
+            let size = scan.sizes.iter().find(|s| s.0 == key).map(|s| s.1);
+            values.push(size.map(|value| Value { value, agree: 1, against: 0, weight: 1.0, guessed: false }));
+            reasons.push(if size.is_some() { "" } else { "its code was not found" });
             continue;
         }
         if want.clues.is_empty() && want.slot.is_none() && want.with.is_none() {
@@ -522,6 +704,7 @@ pub fn find(image: &Image, port: &Port, done: &(dyn Fn(f32) + Sync)) -> Found {
                 }
             }
         }
+        let by_order = want.slot.filter(|_| want.kind == Kind::Virtual).and_then(|(t, s)| lined[t as usize].as_ref()?.order[s as usize]);
         if let Some(own) = want.clues.iter().find(|c| matches!(c.read, Read::Start | Read::Here)).filter(|_| !want.near.is_empty()) {
             // Look between the neighbours for the function that is the same as the old one.
             // Neighbours on both sides have to agree.
@@ -557,12 +740,29 @@ pub fn find(image: &Image, port: &Port, done: &(dyn Fn(f32) + Sync)) -> Found {
             let hands_out = clue.read == Read::Offset && old[clue.shape as usize].len() <= 3 && m.likeness == 1.0;
             let v = votes.entry(value.wrapping_add_signed(clue.add)).or_default();
             v.0 += if hands_out { 1.5 } else { 0.0 };
-            // a near copy elsewhere in the game makes a match worth less
-            v.0 += trust * m.likeness * (0.6 + 2.0 * m.lead).min(1.0);
+            v.0 += trust * worth(m, old[clue.shape as usize].len());
             v.1 += 1;
         }
         if let Some(at) = want.points.filter(|_| votes.is_empty()).and_then(|t| lined[t as usize].as_ref()).and_then(|l| scan.pointers.get(&l.head)) {
             votes.insert(*at, (0.9, 1));
+        }
+        // The object's own code knows best. Other clues can come from another class that happens to use the same numbers.
+        let table = (want.kind == Kind::Field).then(|| port.tables.iter().position(|t| want.group.strip_suffix(".f") == Some(&t.name))).flatten();
+        if let Some((value, seen)) = table.and_then(|t| by_object(&moves[t], want.old)) {
+            values.push(Some(Value { value, agree: votes.get(&value).map_or(0, |v| v.1) + seen as u32, against: votes.iter().filter(|v| *v.0 != value).map(|v| v.1 .1).sum(), weight: if seen { 2.0 } else { 0.8 }, guessed: !seen }));
+            reasons.push("");
+            continue;
+        }
+        if let Some(m) = table.map(|t| &moves[t]).filter(|m| m.len() >= 8) {
+            // at least it has to lie between the ones before and after it
+            let i = m.partition_point(|x| x.0 < want.old);
+            let (from, to) = (i.checked_sub(1).map_or(0, |k| m[k].1), m[i..].iter().find(|x| x.0 > want.old).map_or(u32::MAX, |x| x.1));
+            votes.retain(|&v, _| v > from && v < to);
+        }
+        if let Some(j) = by_order.filter(|_| votes.is_empty()) {
+            values.push(Some(Value { value: 8 * j, agree: 1, against: 0, weight: 0.7, guessed: true }));
+            reasons.push("");
+            continue;
         }
         let all: f32 = votes.values().map(|v| v.0).sum();
         let count: u32 = votes.values().map(|v| v.1).sum();
@@ -576,6 +776,8 @@ pub fn find(image: &Image, port: &Port, done: &(dyn Fn(f32) + Sync)) -> Found {
         values.push(value);
         reasons.push(reason);
     }
+
+    crate::known::fill(image, port, &mut values, &mut reasons);
 
     // ---- code the client overwrites must be laid out the same
     for (i, want) in port.wants.iter().enumerate().filter(|(_, w)| w.span > 0) {
@@ -597,6 +799,7 @@ pub fn find(image: &Image, port: &Port, done: &(dyn Fn(f32) + Sync)) -> Found {
                 at == want.span
             })
         });
+        let same = same && (want.bytes.0.is_empty() || values[i].as_ref().is_some_and(|v| image.read(v.value, want.bytes.0.len()).is_some_and(|b| b == want.bytes.0)));
         if values[i].is_some() && !same {
             values[i] = None;
             reasons[i] = "the code there is laid out differently";
@@ -631,7 +834,8 @@ pub fn find(image: &Image, port: &Port, done: &(dyn Fn(f32) + Sync)) -> Found {
         }
         for k in 0..list.len() {
             let i = list[k];
-            if values[i].is_some() || port.wants[i].kind == Kind::Virtual && port.wants[i].slot.is_none() {
+            let odd = |(t, s): (u32, u32)| lined[t as usize].as_ref().is_some_and(|l| l.odd[s as usize]);
+            if values[i].is_some() || port.wants[i].kind == Kind::Virtual && port.wants[i].slot.is_none_or(odd) {
                 continue;
             }
             let shift = |j: &usize| values[*j].as_ref().filter(|v| !v.guessed).map(|v| v.value as i64 - port.wants[*j].old as i64);
@@ -656,8 +860,26 @@ pub fn find(image: &Image, port: &Port, done: &(dyn Fn(f32) + Sync)) -> Found {
     Found {
         values,
         reasons,
+        file_version: image.file_version(),
         matched: matches.iter().flatten().count(),
         places: matches.iter().map(|m| m.as_ref().map(|m| m.start)).collect(),
         tables: lined.iter().map(|l| l.as_ref().map(|l| (l.head, l.new_len))).collect(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::by_object;
+
+    #[test]
+    fn a_field_moves_with_its_object() {
+        let m: Vec<(u32, u32, u32)> = [(8, 8, 3), (0x10, 0x10, 1), (0x20, 0x20, 1), (0x200, 0x200, 1), (0x230, 0x238, 3), (0x300, 0x308, 1), (0x6C0, 0x6C8, 1), (0x6F0, 0x6F8, 1), (0x700, 0x9000, 1), (0x760, 0x9788, 4)].into();
+        assert_eq!(by_object(&m, 0x278), Some((0x280, false)), "between two that moved by 8");
+        assert_eq!(by_object(&m, 0x6C8), Some((0x6D0, false)));
+        assert_eq!(by_object(&m, 0x6C0), Some((0x6C8, true)));
+        assert_eq!(by_object(&m, 0x210), None, "something was added right here: before or after it?");
+        assert_eq!(by_object(&m, 0x700), None, "one function against everything around it");
+        assert_eq!(by_object(&m, 0x760), Some((0x9788, true)));
+        assert_eq!(by_object(&m[..5], 0x10), None, "too little to go by");
     }
 }

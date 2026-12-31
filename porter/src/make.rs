@@ -56,6 +56,10 @@ pub struct SpecWant {
     pub modules: Vec<String>,
     #[serde(default)]
     pub span: u32,
+    #[serde(default)]
+    pub bytes: Packed,
+    #[serde(default)]
+    pub size_of: Option<u32>,
 }
 #[derive(Deserialize)]
 pub struct SpecSite {
@@ -362,6 +366,8 @@ pub fn make(image: &Image, client: &[u8], spec: Spec, say: &(dyn Fn(&str) + Sync
     words.iter().flat_map(|w| grams(w)).for_each(|g| {
         wanted.insert(g, 0);
     });
+    let keys: HashSet<u32> = spec.wants.iter().filter(|w| w.kind == Kind::Key).map(|w| w.old).collect();
+    let sizes = scan(image, &[], &keys, &quiet).sizes;
     say("counting how rare each piece is");
     let counts = every_function(image, &quiet, HashMap::new, |n: &mut HashMap<u64, u32>, _, steps| {
         for g in grams(&tokens(steps)).filter(|g| wanted.contains_key(g)).collect::<HashSet<_>>() {
@@ -471,6 +477,8 @@ pub fn make(image: &Image, client: &[u8], spec: Spec, say: &(dyn Fn(&str) + Sync
             core: want.core,
             modules: want.modules,
             span: want.span,
+            bytes: want.bytes,
+            size_of: want.size_of,
         });
     }
     for (w, id) in with.into_iter().enumerate() {
@@ -492,12 +500,20 @@ pub fn make(image: &Image, client: &[u8], spec: Spec, say: &(dyn Fn(&str) + Sync
             })
             .collect();
         let marks = list.iter().map(|f| mark(&code[f])).collect();
-        port.tables.push(Table { name: name.clone(), slots, marks, clues });
+        let fields = list
+            .iter()
+            .map(|f| {
+                let mut seen = HashSet::new();
+                own_fields(&code[f]).into_iter().filter(|u| t < spec.tables.len() && u.1 >= 8 && u.1 < 0x8000 && seen.insert(u.1)).map(|(i, o)| (i as u32, o)).collect()
+            })
+            .collect();
+        port.tables.push(Table { name: name.clone(), slots, marks, clues, fields });
     }
     for s in spec.sites {
         let want = *want_index.get(&s.want).ok_or(format!("a site needs {}, which is not listed", s.want))?;
         port.sites.push(Site { at: s.at, width: s.width, want, add: s.add, without: s.without });
     }
+    port.sizes = sizes;
     port.modules = spec.modules;
     port.version = spec.version;
     // The start of a long function is enough when it only helps to line a table up.

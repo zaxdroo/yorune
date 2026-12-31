@@ -4,11 +4,16 @@
 #   holder   the biggest table that contains the named function
 #   func     the function that matches
 #   virtual  the one function in the class's table that starts like this
+#   beside   the function so many slots from another one, if it starts like this (or, after "...", has this anywhere in it)
+#   called   the function at the slot that this field holds
+#   callee   the one function which the named one calls and which starts like this
 #   field    the number in [ ] inside the pattern is the field's offset
 #            ({Class.field} stands for the four bytes of an offset that was already found, {Class.field:1} for one byte, so the rest can be less exact;
 #            ... stands for up to 128 bytes of anything)
 #   slot     the field read by the function in that slot of the class's table (check after updates)
 #   component the name of a registry component; its key is computed and looked for in the game's code
+
+# Several lines may have the same name: they are tried in turn, for games built in different ways.
 
 # ---- classes ----------------------------------------------------------------------------------
 ClientInstance | table | 48 8D 05 ? ? ? ? 49 89 45 00 48 8D 05 ? ? ? ? 49 89 45 18 48 8D 05 ? ? ? ? 49 89 45 20 48 8D 05 ? ? ? ?
@@ -30,6 +35,7 @@ LevelRendererPlayer | table | 48 8D 05 ? ? ? ? 48 89 01 48 8D 05 ? ? ? ? 48 89 8
 
 # ---- functions --------------------------------------------------------------------------------
 ClientInstance::getLocalPlayer | func | 48 83 EC 48 48 8B 05 ? ? ? ? 48 31 E0 48 89 44 24 40 48 8D 91 ? ? ? ? 48 8D 4C 24 20
+ClientInstance::getLocalPlayer | called | ClientInstance.getLocalPlayerSlotOffset
 Actor::getPosition | func | 48 89 D0 48 8B 89 ? ? ? ? 8B 51 08 89 50 08 48 8B 09 48 89 08 C3
 Actor::setVelocity | func | 48 8B 81 ? ? ? ? 8B 4A 08 89 48 20 48 8B 0A 48 89 48 18 C3
 
@@ -37,6 +43,7 @@ Actor::setVelocity | func | 48 8B 81 ? ? ? ? 8B 4A 08 89 48 20 48 8B 0A 48 89 48
 # attack sends action code 1 and interact sends 0; older clients have attack one slot too early.
 GameMode::attack | virtual | 4D 89 C1 41 B0 01 E9
 GameMode::interact | func | 55 41 57 41 56 41 55 41 54 56 57 53 48 81 EC 78 06 00 00 48 8D AC 24 80 00 00 00 48 C7 85 F0 05 00 00 FE FF FF FF 44 89 CB
+GameMode::interact | beside | GameMode::attack -1 55 41 57 41 56 41 55 41 54 56 57 53 48 81 EC ? ? 00 00 48 8D AC 24 80 00 00 00 48 C7 85 ? ? 00 00 FE FF FF FF 44 89 CB
 LocalPlayer::swing | func | 56 57 55 53 48 81 EC 88 00 00 00 44 89 C7 89 D3
 GameMode.player | field | 48 8D 05 ? ? ? ? 48 89 01 48 89 51 [08] 48 C7 41 10 FF FF FF FF
 
@@ -49,8 +56,10 @@ ActorTypeComponent | component | ActorTypeComponent
 # ---- how to reach the local player ------------------------------------------------------------
 MinecraftGame.clientInstances | field | 56 57 48 83 EC 28 48 8B B1 [? ? ? ?] 48 8B 3E 48 39 F7 75 ? 48 83 C4 28 5F 5E C3 0F 1F 40 00 48 89 C7 48 39 F0 74 ? 48 8B 4F ? 48 8B 01 48 8B 80 30 06 00 00
 MapNode.clientInstance | field | 48 8B B9 {MinecraftGame.clientInstances} ... 48 8B 4B [?] 48 8B 01 48 8B 40 {ClientInstance.getLocalPlayerSlotOffset:1}
+MapNode.clientInstance | field | 56 57 48 83 EC 28 48 8B B1 ? ? ? ? 48 8B 3E 48 39 F7 75 ? 48 83 C4 28 5F 5E C3 0F 1F 40 00 48 89 C7 48 39 F0 74 ? 48 8B 4F [?] 48 8B 01 48 8B 80 30 06 00 00
 ClientInstance.getLocalPlayerSlotOffset | field | 56 48 83 EC 20 48 89 D6 48 8B 01 48 8B 40 [?] FF 15 ? ? ? ? 48 85 C0 74 ? 48 8B 08 4C 8B 81
 ClientInstance.localPlayerRef | field | 48 83 EC 48 48 8B 05 ? ? ? ? 48 31 E0 48 89 44 24 40 48 8D 91 [? ? ? ?] 48 8D 4C 24 20
+ClientInstance.localPlayerRef | field | 56 48 83 EC 40 48 83 B9 ? ? ? ? 00 0F 84 ? ? ? ? 48 89 CA 48 81 C2 [? ? ? ?] 48 8D 4C 24 20
 
 # ---- player and actor fields -------------------------------------------------------------------
 Actor.stateVector | field | 48 8B 81 [? ? ? ?] 8B 4A 08 89 48 20 48 8B 0A 48 89 48 18 C3
@@ -72,14 +81,19 @@ Player.gameMode | field | 48 8B 89 [? ? ? ?] 48 8B 01 48 8B 80 90 00 00 00 48 8B
 # ---- digging, building and the inventory -------------------------------------------------------
 # getDestroySpeed asks for the speed with this tool; the last of the three divides it by 5 in the air and by 5 under water
 Player::getDestroySpeedWithTool | func | 55 41 57 41 56 41 55 41 54 56 57 53 48 83 EC 68 48 8D 6C 24 60 0F 29 7D F0 0F 29 75 E0 48 C7 45 D8 FE FF FF FF 48 8B 01
+Player::getDestroySpeedWithTool | callee | game::getDestroySpeed 55 41 57 41 56 41 54 56 57 53 48 81 EC ? 00 00 00 48 8D AC 24 ? 00 00 00 0F 29 7D ? 0F 29 75 ? 48 C7 45 ? FE FF FF FF
 Player::getDestroySpeedPenalties | func | 55 41 56 56 57 53 48 81 EC C0 00 00 00 48 8D AC 24 80 00 00 00 0F 29 75 30 48 C7 45 28 FE FF FF FF 48 8B 01
+Player::getDestroySpeedPenalties | callee | Player::getDestroySpeedWithTool 55 41 56 56 57 53 48 81 EC ? 00 00 00 48 8D AC 24 80 00 00 00 0F 29 75 ? 48 C7 45 ? FE FF FF FF
 # the button for building and using runs the first; the second stops the digging when the mouse button is let go
-ClientInstance::handleBuildAction | func | 55 41 57 41 56 41 55 41 54 56 57 53 48 81 EC 88 02 00 00 48 8D AC 24 80 00 00 00 48 C7 85 00 02 00 00 FE FF FF FF 80 B9 ? ? ? ? 00
+ClientInstance::handleBuildAction | func | 55 41 57 41 56 41 55 41 54 56 57 53 48 81 EC ? ? 00 00 48 8D AC 24 80 00 00 00 48 C7 85 ? ? 00 00 FE FF FF FF 80 B9 ? ? ? ? 00 0F 85 ? ? ? ? 44 89 CB
 ClientInstance::stopDigging | func | 56 48 83 EC 50 48 8B 05 ? ? ? ? 48 31 E0 48 89 44 24 48 48 83 B9 ? ? ? ? 00
+ClientInstance::stopDigging | func | 56 48 83 EC 40 48 83 B9 ? ? ? ? 00 0F 84 ? ? ? ? 48 89 CA 48 81 C2 ? ? ? ? 48 8D 4C 24 20
 Inventory::getItem | virtual | 48 8D 05 ? ? ? ? 85 D2 78 ? 4C 8B 81 ? ? ? ?
 Inventory::getSize | virtual | 48 8B 81 ? ? ? ? 48 2B 81 ? ? ? ? 48 C1 E8 03 69 C0 1B CA 6B 28
 Inventory::firstEmptySlot | virtual | 56 57 55 53 48 83 EC 28 48 89 CE 48 8B 01 48 8B 80 A0 00 00 00 FF 15 ? ? ? ? BF FF FF FF FF 85 C0 74 ? 89 C3 31 ED 0F 1F 84 00 00 00 00 00 48 8B 06 48 8B 40 38 48 89 F1 89 EA FF 15 ? ? ? ? 48 8B 08 48 8B 51 28 48 89 C1 48 89 D0 FF 15 ? ? ? ? 84 C0 74
+Inventory::firstEmptySlot | beside | Inventory::getSize +8 ... 48 8B 06 48 8B 40 38 48 89 F1 89 ? FF 15 ? ? ? ? 48 8B 08 48 8B 51 28 48 89 C1 48 89 D0 FF 15 ? ? ? ? 84 C0 74
 Inventory::firstFilledSlot | virtual | 56 57 55 53 48 83 EC 28 48 89 CE 48 8B 01 48 8B 80 A0 00 00 00 FF 15 ? ? ? ? BF FF FF FF FF 85 C0 74 ? 89 C3 31 ED 0F 1F 84 00 00 00 00 00 48 8B 06 48 8B 40 38 48 89 F1 89 EA FF 15 ? ? ? ? 48 8B 08 48 8B 51 28 48 89 C1 48 89 D0 FF 15 ? ? ? ? 84 C0 75
+Inventory::firstFilledSlot | beside | Inventory::getSize +9 ... 48 8B 06 48 8B 40 38 48 89 F1 89 ? FF 15 ? ? ? ? 48 8B 08 48 8B 51 28 48 89 C1 48 89 D0 FF 15 ? ? ? ? 84 C0 75
 # from 0 to 1 while a block is being dug
 GameMode.destroyProgress | field | F3 0F 59 FE F3 0F 58 7E [?] F3 0F 11 7E 24 48 8B 45
 ItemStack.item | field | FE FF FF FF 48 8B 51 [?] B0 FF 48 85 D2 74 ? 48

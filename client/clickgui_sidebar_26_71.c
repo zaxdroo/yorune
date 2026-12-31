@@ -116,8 +116,9 @@
 #define TAB_ENABLED             7
 #define TAB_FAVORITES           8
 #define TAB_ITEMS               9
-#define TAB_CUSTOMIZE           10
-#define TAB_COUNT               11
+#define TAB_SEED                10
+#define TAB_CUSTOMIZE           11
+#define TAB_COUNT               12
 
 /* Config enums */
 #define UI_STYLE_CLASSIC        0
@@ -480,6 +481,7 @@ static const char g_tab_names[TAB_COUNT][12] = {
     "Enabled",
     "Favorites",
     "Items",
+    "Seed",
     "Customize"
 };
 
@@ -670,7 +672,7 @@ static uint64_t fmt_float2(char *dst, uint64_t pos, uint64_t cap, float v) {
 }
 
 #define LANG_COUNT 8
-#define TR_MAX 160
+#define TR_MAX 224
 
 static uint16_t g_tr_at[TR_MAX];   /* where each phrase starts in g_tr_blob */
 static int g_tr_count;
@@ -1692,6 +1694,13 @@ static void dr_tab_icon(int tab, float cx, float cy, float r, color4 c) {
             dr_line(cx - r * 0.85f, cy - r * 0.08f, cx + r * 0.85f, cy - r * 0.08f, 0.9f, c);
             dr_rect(cx - r * 0.20f, cy - r * 0.28f, cx + r * 0.20f, cy + r * 0.24f, c);
             break;
+        case TAB_SEED: /* Map pin */
+            dr_line(cx - r * 0.62f, cy - r * 0.30f, cx, cy + r * 0.90f, 1.1f, c);
+            dr_line(cx + r * 0.62f, cy - r * 0.30f, cx, cy + r * 0.90f, 1.1f, c);
+            dr_line(cx - r * 0.62f, cy - r * 0.30f, cx, cy - r * 0.90f, 1.1f, c);
+            dr_line(cx + r * 0.62f, cy - r * 0.30f, cx, cy - r * 0.90f, 1.1f, c);
+            dr_rect(cx - r * 0.20f, cy - r * 0.45f, cx + r * 0.20f, cy - r * 0.05f, c);
+            break;
         case TAB_CUSTOMIZE:
             dr_line(cx - r * 0.80f, cy - r * 0.50f, cx + r * 0.80f, cy - r * 0.50f, 0.95f, c);
             dr_line(cx - r * 0.80f, cy + r * 0.02f, cx + r * 0.80f, cy + r * 0.02f, 0.95f, c);
@@ -2615,6 +2624,38 @@ static void render_customize_tab(float x, float y, float w, float h, float tsz, 
 
 static int32_t parse_int(const char *s);
 #include "itemmenu_26_71.h"
+
+/* The Seed tab lies in a place of its own (seedmenu_26_71.h, build_menu.sh). It draws with these. */
+#include "seedmenu_26_71.h"
+#if !defined(SEED_APART) && !defined(SEED_PAGE)                               /* tests that are about something else */
+void seed_page(SeedUi *u, float x, float y, float w, float h, float tsz, float alpha) { (void)u; (void)x; (void)y; (void)w; (void)h; (void)tsz; (void)alpha; }
+#endif
+static color4 sd_c(const SeedColor *c) { return c_rgba(c->r, c->g, c->b, c->a); }
+static SeedColor sd_of(color4 c) { SeedColor s = { c.r, c.g, c.b, c.a }; return s; }
+static void sd_rect(float x0, float y0, float x1, float y1, const SeedColor *c) { dr_rect(x0, y0, x1, y1, sd_c(c)); }
+static void sd_box(float x, float y, float w, float h, int state, float alpha) {
+    if (g_ui.is_mc) {
+        dr_mc_slot(x, y, x + w, y + h, state == 2 ? c_lerp(g_ui.c_surface, g_ui.c_accent, 0.45f) : g_ui.c_surface, alpha);
+        if (state == 1) dr_rect_outline(x, y, x + w, y + h, 0.8f, c_alpha(g_ui.c_text, 0.6f * alpha));
+    } else dr_round_rect(x, y, x + w, y + h, 3.0f, state == 2 ? c_alpha(g_ui.c_accent, (g_ui.is_ink ? 0.85f : 0.40f) * alpha) : c_wash((state ? 0.13f : 0.05f) * alpha));
+}
+static void sd_say(float x, float y, float room, const char *s, const SeedColor *c, float size) { dr_text_clipped(x, y, room, s, sd_c(c), fit_sz(s, room, size)); }
+static float sd_wide(const char *s, float size) { return dr_text_w(s, size); }
+static float sd_high(float size) { return dr_font_h(size); }
+static int sd_button(float x, float y, float w, float h, const char *s, int on, float size, float y0, float y1, float alpha) { return draw_button_ex(x, y, w, h, s, (uint8_t)on, 1, size, y0, y1, alpha); }
+static void sd_tip(const char *s) { g_ui.hover_tooltip = s; }
+static int64_t sd_now(void) { return get_now_ms(g_ui.base); }
+static void render_seed_tab(float x, float y, float w, float h, float tsz, float alpha) {
+    static SeedUi u;
+    u.mx = g_ui.mx; u.my = g_ui.my; u.dt = g_cfg.animations ? g_ui.dt : 1.0f; u.wheel = g_ui.wheel_delta;
+    u.click = g_ui.click_l; u.mc = g_ui.is_mc; u.ink = g_ui.is_ink; u.busy = g_ui.drag_kind != DRAG_NONE;
+    u.text = sd_of(g_ui.c_text); u.dim = sd_of(g_ui.c_text_dim); u.muted = sd_of(g_ui.c_text_muted); u.accent = sd_of(g_ui.c_accent); u.line = sd_of(g_ui.c_divider);
+    u.rect = sd_rect; u.box = sd_box; u.say = sd_say; u.wide = sd_wide; u.high = sd_high; u.button = sd_button; u.bar = im_scrollbar;
+    u.tr = tr; u.tip = sd_tip; u.toast = toast_set; u.now = sd_now;
+    seed_page(&u, x, y, w, h, tsz, alpha);
+    g_ui.wheel_delta = u.wheel;
+    if (!u.click) g_ui.click_l = 0;
+}
 #include "reload_26_71.h"
 
 /* tests: what the tab holds, or draw it */
@@ -2787,7 +2828,7 @@ static void render_sidebar_ui(uint8_t *base) {
 
     /* Sidebar tabs */
     {
-        float tab_h = f_clamp((body_h + ftr_h - 30.0f) / 11.7f, 15.0f, 22.0f);
+        float tab_h = f_clamp((body_h + ftr_h - 32.0f) / 12.8f, 12.0f, 22.0f);
         float ty = wy + hdr_h + 6.0f;
         float tx = sb_x + 6.0f;
         float tw = sb_w - 12.0f;
@@ -2847,7 +2888,7 @@ static void render_sidebar_ui(uint8_t *base) {
             dr_text_clipped(tx + 20.5f, iy + (tab_h - fh) * 0.5f - 0.2f, tw - 41.0f, tr(g_tab_names[t]),
                             c_alpha(tc, alpha), fit_sz(tr(g_tab_names[t]), tw - 41.0f, tsz * 0.94f));
 
-            if (g_cfg.show_tab_counts && t != TAB_CUSTOMIZE) {
+            if (g_cfg.show_tab_counts && t < TAB_SEED) {
                 char cbuf[16]; fmt_uint(cbuf, 0, sizeof(cbuf), (uint32_t)tab_counts[t]);
                 float csz = 0.72f * g_cfg.text_scale;
                 float ctw = dr_text_w(cbuf, csz);
@@ -2889,6 +2930,8 @@ static void render_sidebar_ui(uint8_t *base) {
         render_customize_tab(main_x, body_y, main_w, body_h, tsz, alpha);
     } else if (g_ui.active_tab == TAB_ITEMS) {
         render_items_tab(main_x, body_y, main_w, body_h, tsz, alpha);
+    } else if (g_ui.active_tab == TAB_SEED) {
+        render_seed_tab(main_x, body_y, main_w, body_h, tsz, alpha);
     } else {
         int vis_idx[MAX_MODS];
         int vis_count = 0;
@@ -3271,7 +3314,7 @@ static void render_sidebar_ui(uint8_t *base) {
         }
 
         float act_x = cl_x;
-        if (g_ui.active_tab != TAB_CUSTOMIZE && g_ui.active_tab != TAB_ENABLED && g_ui.active_tab != TAB_ITEMS) {
+        if (g_ui.active_tab != TAB_ENABLED && g_ui.active_tab < TAB_ITEMS) {
             float act_w = f_max(36.0f, dr_text_w(tr("Active"), cl_sz) + 12.0f);
             act_x = cl_x - act_w - 4.0f;
             if (draw_button_ex(act_x, cl_y, act_w, 15.0f, "Active", g_ui.active_only, 1, cl_sz, wy, wy + hdr_h, alpha)) {
@@ -3285,7 +3328,7 @@ static void render_sidebar_ui(uint8_t *base) {
         dr_text(hx, hy + (hdr_h - dr_font_h(title_sz)) * 0.5f - 0.3f, title, c_alpha(g_ui.c_text, alpha), title_sz, 0);
         float title_end = hx + dr_text_w(title, title_sz) + 12.0f;
 
-        if (g_cfg.show_search_bar && g_ui.active_tab != TAB_CUSTOMIZE && (act_x - title_end) >= 72.0f) {
+        if (g_cfg.show_search_bar && g_ui.active_tab < TAB_SEED && (act_x - title_end) >= 72.0f) {
             float sx0 = title_end, sx1 = act_x - 8.0f;
             if (sx1 - sx0 > 160.0f) sx0 = sx1 - 160.0f;
             float sy0 = hy + 6.0f, sy1 = hy + 22.0f;
@@ -3339,8 +3382,9 @@ static void render_sidebar_ui(uint8_t *base) {
         const char *status = (g_ui.save_toast_t > 0.0f) ? g_ui.save_toast :
                              (g_ui.binding_mod ? "Press any key to bind (ESC cancel, BS/DEL clear)" :
                              (g_ui.hover_tooltip ? g_ui.hover_tooltip :
+                             (g_ui.active_tab == TAB_SEED ? "Pick structures, then click a place" :
                              (g_ui.active_tab == TAB_ITEMS ? "LMB Pick  |  RMB Take  |  Ctrl+F Search" :
-                              "LMB Toggle  |  RMB Settings  |  MMB Bind  |  Ctrl+F Search")));
+                              "LMB Toggle  |  RMB Settings  |  MMB Bind  |  Ctrl+F Search"))));
         status = tr(status);
         dr_text_clipped(main_x + 9.0f, fy + (ftr_h - dr_font_h(f_tsz)) * 0.5f - 0.1f, main_w - 28.0f, status,
                         c_alpha((g_ui.save_toast_t > 0.0f || g_ui.binding_mod) ? g_ui.c_accent2 : g_ui.c_text_muted, alpha),
@@ -4425,7 +4469,7 @@ uint8_t cgui_keyhook_keydown(int vk, uint8_t *cancel) {
             g_ui.swallow_key = 1; if (cancel) *cancel = 1; return 1;
         }
         if (vk == 'F' && g_ui.fn_get_key_state && (g_ui.fn_get_key_state(0x11) & (int16_t)0x8000)) {
-            if (g_ui.active_tab == TAB_CUSTOMIZE) g_ui.active_tab = TAB_COMBAT;
+            if (g_ui.active_tab >= TAB_SEED) g_ui.active_tab = TAB_COMBAT;
             g_ui.search_focused = 1; g_ui.binding_mod = (void *)0; g_items.typing = 0;
             g_ui.swallow_key = 1; if (cancel) *cancel = 1; return 1;
         }

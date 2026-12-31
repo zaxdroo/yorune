@@ -32,18 +32,24 @@ pub struct Outcome {
     pub report: String,
 }
 
+/// Clients made by an earlier launcher are made again: it may have known less.
+pub fn this_updater() -> u32 {
+    yorune_porter::known::revision(&crate::self_update::version())
+}
+
 /// Where the clients made here are kept.
 pub fn folder() -> Option<PathBuf> {
     data_dir::path().map(|d| d.join("Builds"))
 }
 
-pub fn start(client: PathBuf, game_version: Option<String>, tell: Sender<News>, wake: impl Fn() + Send + Sync + 'static) {
+/// `game`: the Minecraft to make it for.
+pub fn start(client: PathBuf, game: win::Edition, tell: Sender<News>, wake: impl Fn() + Send + Sync + 'static) {
     std::thread::spawn(move || {
         let send = |news: News| {
             let _ = tell.send(news);
             wake();
         };
-        let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run(&client, game_version, &send)));
+        let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run(&client, &game, &send)));
         match run {
             Ok(Ok(outcome)) => send(News::Done(Box::new(outcome))),
             Ok(Err(why)) => send(News::Failed(why)),
@@ -52,16 +58,16 @@ pub fn start(client: PathBuf, game_version: Option<String>, tell: Sender<News>, 
     });
 }
 
-fn run(client: &Path, game_version: Option<String>, send: &(dyn Fn(News) + Sync)) -> Result<Outcome, Msg> {
+fn run(client: &Path, game: &win::Edition, send: &(dyn Fn(News) + Sync)) -> Result<Outcome, Msg> {
     let no_game = || Msg::new("Could not find the Minecraft program");
     send(News::Step(Msg::new("Opening the game file")));
     let raw = std::fs::read(client).map_err(|e| Msg::raw(format!("{}: {e}", client.display())))?;
     let (body, clues) = port::detach(&raw);
     let clues = clues.ok_or_else(|| Msg::new("This build can't be updated. Use the one that came with the launcher."))?;
-    let full = game_version.or_else(win::detect_installed_mc_version).ok_or_else(no_game)?;
+    let full = game.version.clone().ok_or_else(no_game)?;
     let version = build::shown_version(&full).ok_or_else(no_game)?;
-    let shown = format!("{}.{}", version.0, version.1);
-    let program = win::game_program().ok_or_else(no_game)?;
+    let shown = game.short().ok_or_else(no_game)?;
+    let program = win::game_program(game.preview).ok_or_else(no_game)?;
     let began = Instant::now();
     let image = Image::open(&program).map_err(Msg::raw)?;
     detail("Port", format!("Read {} in {}. The client comes from {}, the game is {full}", program.display(), win::span(began.elapsed()), clues.game));
@@ -84,7 +90,7 @@ fn run(client: &Path, game_version: Option<String>, send: &(dyn Fn(News) + Sync)
     send(News::Step(Msg::new("Building your client")));
     let total = clues.wants.len();
     let same = clues.game == full;
-    let mut report = format!("Yorune update report\r\nFrom {} to {full}\r\n", clues.game);
+    let mut report = format!("Yorune update report\r\nFrom {} to {}\r\n", clues.game, game.label());
     let mut lines = |missing: &[(String, &'static str)]| {
         for (what, why) in missing {
             report.push_str(&format!("missing: {what} ({why})\r\n"));
@@ -109,7 +115,7 @@ fn run(client: &Path, game_version: Option<String>, send: &(dyn Fn(News) + Sync)
             let file = if same && built.missing.is_empty() && built.moved == 0 {
                 None
             } else {
-                Some(save(&built.client, version)?)
+                Some(save(&built.client, version, game.preview)?)
             };
             Outcome { version: shown, file, found: built.found, total, moved: built.moved, off, commands: commands.len(), blocked: Vec::new(), report: String::new() }
         }
@@ -125,14 +131,14 @@ fn run(client: &Path, game_version: Option<String>, send: &(dyn Fn(News) + Sync)
     Ok(outcome)
 }
 
-fn save(client: &[u8], version: (u32, u32)) -> Result<PathBuf, Msg> {
+fn save(client: &[u8], version: (u32, u32), preview: bool) -> Result<PathBuf, Msg> {
     let failed = || Msg::new("Could not save the new client. Close Minecraft and try again.");
     let dir = folder().ok_or_else(failed)?;
     std::fs::create_dir_all(&dir).map_err(|_| failed())?;
-    let file = dir.join(format!("Yorune_{}_{}.dll", version.0, version.1));
+    let file = dir.join(format!("Yorune_{}_{}{}.dll", version.0, version.1, if preview { "_Preview" } else { "" }));
     // Written beside it first, so a half written client is never left behind.
     let part = file.with_extension("part");
-    std::fs::write(&part, client).map_err(|_| failed())?;
+    std::fs::write(&part, port::made(client, this_updater())).map_err(|_| failed())?;
     std::fs::rename(&part, &file).map_err(|_| {
         let _ = std::fs::remove_file(&part);
         failed()

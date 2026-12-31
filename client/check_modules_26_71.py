@@ -7,6 +7,7 @@ Reads the RE dump, the patch manifest, Yorune_26_71.dll and the game exe. Change
 import bisect
 import json
 import mmap
+import os
 import re
 import struct
 import sys
@@ -15,7 +16,8 @@ from pathlib import Path
 from unicorn import UC_ARCH_X86, UC_MODE_64, Uc, UcError
 from unicorn.x86_const import UC_X86_REG_RCX, UC_X86_REG_RDX, UC_X86_REG_RSP
 
-BASE = 0x180000000
+FILE_BASE = 0x180000000
+BASE = int(os.environ.get("YORUNE_BASE", "0x180000000"), 0)      # test_moved_26_71.py puts the client elsewhere, as Windows does
 HOOKS_INIT = 0x1800A2920
 RETURN_TRUE = 0x180003CF0
 
@@ -59,11 +61,39 @@ def scan(data, secs, tokens, limit=3):
     return hits
 
 
+def layout(d):
+    pe = struct.unpack_from("<I", d, 0x3C)[0]
+    count, opt = struct.unpack_from("<H", d, pe + 6)[0], struct.unpack_from("<H", d, pe + 20)[0]
+    return pe, [struct.unpack_from("<IIII", d, pe + 24 + opt + 40 * i + 8) for i in range(count)]
+
+
+def relocations(d):
+    """File positions of the addresses Windows corrects when it puts the client elsewhere."""
+    pe, secs = layout(d)
+    off = lambda rva: next(raw + rva - va for vs, va, rs, raw in secs if va <= rva < va + max(vs, rs))
+    rva, size = struct.unpack_from("<II", d, pe + 24 + 112 + 5 * 8)
+    at, end, out = off(rva), off(rva) + size, []
+    while at < end:
+        page, n = struct.unpack_from("<II", d, at)
+        if not n: break
+        for i in range(at + 8, at + n, 2):
+            e = struct.unpack_from("<H", d, i)[0]
+            if e >> 12 == 10: out.append(off(page + (e & 0xFFF)))
+        at += n
+    return out
+
+
+def moved(d, by):
+    d = bytearray(d)
+    for at in relocations(d): struct.pack_into("<Q", d, at, struct.unpack_from("<Q", d, at)[0] + by)
+    return bytes(d)
+
+
 class Dll:
     """Maps addresses inside the client DLL to the modules that depend on them."""
 
     def __init__(self, path):
-        d = self.d = path.read_bytes()
+        d = self.d = moved(path.read_bytes(), BASE - FILE_BASE) if BASE != FILE_BASE else path.read_bytes()
         pe = struct.unpack_from("<I", d, 0x3C)[0]
         count, opt = struct.unpack_from("<H", d, pe + 6)[0], struct.unpack_from("<H", d, pe + 20)[0]
         self.secs = {}

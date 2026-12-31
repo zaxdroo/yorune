@@ -139,10 +139,10 @@ def build(tmp):
     return exe
 
 
-def picture(exe, look, lang, out):
+def picture(exe, look, lang, out, more=()):
     from PIL import Image, ImageDraw, ImageFont
     k = 4; W, H = 390, 260; at = lambda x, y: ((x - 90) * k, (y - 30) * k)
-    lines = subprocess.run([str(exe), str(look), str(lang)], capture_output=True).stdout.decode("utf-8").splitlines()
+    lines = subprocess.run([str(exe), str(look), str(lang), *more], capture_output=True).stdout.decode("utf-8").splitlines()
     img = None
     fonts = {}
     for l in lines:

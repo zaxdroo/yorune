@@ -55,7 +55,7 @@ enum Tab {
 
 enum WorkerMsg {
     Status(Msg),
-    McVersion(Option<String>),
+    Installed(Vec<win::Installed>),
     JobDone { ok: bool, msg: Msg, loaded: bool },
 }
 
@@ -383,6 +383,12 @@ struct Game {
     loaded: bool,
 }
 
+/// A running Minecraft the chosen client is not made for, such as the Preview: it is left alone.
+struct Other {
+    pid: u32,
+    label: String,
+}
+
 /// A running game, looked after to tell how it went.
 struct Watched {
     game: Option<win::Watch>,
@@ -416,12 +422,15 @@ pub struct LauncherApp {
     ui_cfg_exists: bool,
 
     builds: Vec<DllBuild>,
-    mc_version: Option<String>,
+    /// The Minecraft everything is about right now: the open one, or the one that would be opened.
+    game: Option<win::Edition>,
+    installed: Vec<win::Installed>,
     mc_checked: bool,
     mc_pid: Option<u32>,
     dll_loaded: bool,
     /// Every running copy of the game.
     games: Vec<Game>,
+    others: Vec<Other>,
     /// Copies the user unticked; the rest get the client on "Load".
     skipped: HashSet<u32>,
     last_poll: Instant,
@@ -480,11 +489,10 @@ impl LauncherApp {
         let (tx, rx) = mpsc::channel();
         let tx_ver = tx.clone();
         thread::spawn(move || {
-            let ver = win::detect_installed_mc_version();
-            let _ = tx_ver.send(WorkerMsg::McVersion(ver));
+            let _ = tx_ver.send(WorkerMsg::Installed(win::installed_games()));
         });
 
-        let mc_pid = win::find_minecraft_pid();
+        let mc_pid = win::find_game(None);
         let dll_loaded = match (mc_pid, app_cfg.selected_dll.as_deref()) {
             (Some(pid), Some(p)) => win::is_module_loaded(pid, PathBuf::from(p).as_path()),
             _ => false,
@@ -518,11 +526,13 @@ impl LauncherApp {
             ui_cfg_note: Msg::new(if ui_cfg_exists { "Synced with game" } else { "Defaults, not saved yet" }),
             ui_cfg_exists,
             builds,
-            mc_version: None,
+            game: None,
+            installed: Vec::new(),
             mc_checked: false,
             mc_pid,
             dll_loaded,
             games: Vec::new(),
+            others: Vec::new(),
             skipped: HashSet::new(),
             last_poll: Instant::now() - Duration::from_secs(5),
             busy: false,
@@ -650,8 +660,8 @@ impl LauncherApp {
         let tx = self.tx.clone();
         let delay_ms = self.cfg.load_delay_ms;
         let do_acl = self.cfg.grant_uwp_acl;
-        let dll_path = build.path;
-        let dll_name = build.name;
+        let dll_path = build.path.clone();
+        let dll_name = build.name.clone();
 
         // With several games open, load into each ticked one; otherwise the only one (starting it if needed).
         let targets: Vec<u32> = if self.games.len() > 1 { self.chosen() } else { Vec::new() };
@@ -687,7 +697,7 @@ impl LauncherApp {
 
             let load_one = |wanted: Option<u32>| -> (bool, Msg, bool) {
             let done = |ok: bool, msg: Msg, loaded: bool| (ok, msg, loaded);
-            let mut pid = wanted.or_else(win::find_minecraft_pid);
+            let mut pid = wanted.or_else(|| win::find_game(Some(&build)));
             let just_launched = pid.is_none();
 
             if pid.is_none() {
@@ -696,7 +706,7 @@ impl LauncherApp {
                 }
                 send_status(Msg::new("Launching Minecraft..."));
                 send_log("Minecraft is closed, opening it".to_owned());
-                if let Err(e) = win::launch_minecraft() {
+                if let Err(e) = win::launch_minecraft(build.preview) {
                     return done(false, Msg::raw(e), false);
                 }
 
@@ -705,7 +715,7 @@ impl LauncherApp {
                     if cancel.load(Ordering::Relaxed) {
                         return done(false, Msg::new("Cancelled"), false);
                     }
-                    if let Some(found) = win::find_minecraft_pid() {
+                    if let Some(found) = win::find_game(Some(&build)) {
                         pid = Some(found);
                         send_log(format!("Minecraft started after {} (PID {found})", win::span(start.elapsed())));
                         break;
@@ -718,6 +728,13 @@ impl LauncherApp {
             let Some(target_pid) = pid else {
                 return done(false, Msg::new("Timed out waiting for Minecraft.Windows.exe"), false);
             };
+
+            // whoever picked it: never into a Minecraft this client is not made for
+            let edition = win::Edition::of_running(target_pid);
+            if !edition.takes(Some(&build)) {
+                logbook::warn("Load", format!("PID {target_pid} is {}, and {dll_name} is made for {}: not loaded", edition.label(), build.target_ver.as_deref().unwrap_or("another version")));
+                return done(false, Msg::with("{} is open, but this client isn't made for it", &[&edition.label()]), false);
+            }
 
             if win::is_module_loaded(target_pid, &dll_path) {
                 return done(true, Msg::with("{} is already loaded (PID {})", &[&dll_name, &target_pid]), true);
@@ -738,7 +755,7 @@ impl LauncherApp {
             if just_launched {
                 let opened = Instant::now();
                 let alive = wait(Duration::from_secs(90), "Waiting for Minecraft to open...", &|| {
-                    win::find_minecraft_pid().is_some() && !win::has_visible_window(target_pid)
+                    win::find_game(Some(&build)).is_some() && !win::has_visible_window(target_pid)
                 });
                 logbook::detail("Load", format!("Its window {} after {}, now waiting {delay_ms} ms", if win::has_visible_window(target_pid) { "came" } else { "did not come" }, win::span(opened.elapsed())));
                 if !alive || !wait(Duration::from_millis(delay_ms as u64), "Letting the game settle...", &|| true) {
@@ -825,21 +842,16 @@ impl LauncherApp {
                     self.status_err = false;
                     self.status_ok = false;
                 }
-                WorkerMsg::McVersion(ver) => {
-                    match &ver {
-                        Some(v) => {
-                            logbook::info("Game", format!("Minecraft {} is installed ({v})", short_version(v)));
-                            match self.selected_build().map(|b| (b.compat_against(Some(v)), b.name.clone())) {
-                                Some((Compat::Match, name)) => logbook::good("Game", format!("{name} is made for this version")),
-                                Some((Compat::Mismatch(other), name)) => logbook::warn("Game", format!("{name} is made for {other}, not for {}", short_version(v))),
-                                Some((_, name)) => logbook::warn("Game", format!("It is not known which version {name} is made for")),
-                                None => {}
-                            }
-                        }
-                        None => logbook::warn("Game", "Could not find out which Minecraft is installed"),
+                WorkerMsg::Installed(found) => {
+                    for g in &found {
+                        logbook::info("Game", format!("{} is installed", g.edition.label()));
                     }
-                    self.mc_version = ver;
+                    if found.is_empty() {
+                        logbook::warn("Game", "Could not find out which Minecraft is installed");
+                    }
+                    self.installed = found;
                     self.mc_checked = true;
+                    self.follow_game(&[]);
                 }
                 WorkerMsg::JobDone { ok, msg, loaded } => {
                     self.busy = false;
@@ -969,11 +981,26 @@ impl LauncherApp {
         self.last_poll = Instant::now();
         let before = self.games.len();
         let prev_pid = self.mc_pid;
+        let running: Vec<(u32, Duration, win::Edition)> = win::minecraft_instances().into_iter().map(|(pid, age)| (pid, age, win::Edition::of_running(pid))).collect();
+        self.follow_game(&running);
         let path = self.selected_build().map(|b| b.path.clone());
-        self.games = win::minecraft_instances()
-            .into_iter()
-            .map(|(pid, age)| Game { pid, age, loaded: path.as_deref().is_some_and(|p| win::is_module_loaded(pid, p)) })
-            .collect();
+        let client = self.selected_build().cloned();
+        let known: Vec<u32> = self.others.iter().map(|o| o.pid).collect();
+        (self.games, self.others) = (Vec::new(), Vec::new());
+        for (pid, age, edition) in running {
+            if edition.takes(client.as_ref()) {
+                self.games.push(Game { pid, age, loaded: path.as_deref().is_some_and(|p| win::is_module_loaded(pid, p)) });
+                continue;
+            }
+            // one that is just closing no longer says what it is
+            if edition.version.is_none() && !edition.preview {
+                continue;
+            }
+            if !known.contains(&pid) {
+                logbook::info("Game", format!("{} is open too (PID {pid}). The chosen client isn't made for it, so it is left alone", edition.label()));
+            }
+            self.others.push(Other { pid, label: edition.label() });
+        }
         self.watch_games(path.as_deref());
         self.log_settings(false);
         let alive: HashSet<u32> = self.games.iter().map(|g| g.pid).collect();
@@ -984,13 +1011,50 @@ impl LauncherApp {
         }
         self.dll_loaded = !self.games.is_empty() && self.games.iter().all(|g| g.loaded);
         if !self.did_auto_load && self.cfg.auto_load_on_launch && !self.busy && !self.dll_loaded {
-            if let Some(ver_ok) = self.selected_build().map(|b| b.compat_against(self.mc_version.as_deref())) {
-                if self.mc_version.is_some() && ver_ok == Compat::Match {
-                    self.did_auto_load = true;
-                    self.start_load_job(true);
-                }
+            if self.selected_build().is_some_and(|b| !b.stale && b.compat_against(self.game.as_ref()) == Compat::Match) {
+                self.did_auto_load = true;
+                self.start_load_job(true);
             }
         }
+    }
+
+    /// Works out which Minecraft it is about, and takes the client that was made for it when there is one.
+    fn follow_game(&mut self, running: &[(u32, Duration, win::Edition)]) {
+        let fits = |e: &win::Edition, b: Option<&DllBuild>| b.is_some_and(|b| b.compat_against(Some(e)) == Compat::Match);
+        let mine = self.selected_build().cloned();
+        let mine = mine.as_ref();
+        let mut open = running.iter().map(|r| &r.2).filter(|e| e.version.is_some());
+        let mut here = self.installed.iter().map(|g| &g.edition);
+        let next = open.clone().find(|e| fits(e, mine)).or_else(|| open.next()).or_else(|| here.clone().find(|e| fits(e, mine))).or_else(|| here.next()).cloned();
+        if next == self.game {
+            return;
+        }
+        self.game = next;
+        let Some(game) = &self.game else { return };
+        logbook::info("Game", format!("Now it is about {}{}", game.label(), if running.is_empty() { "" } else { ", which is open" }));
+        let other = self.builds.iter().find(|b| b.pe_valid && fits(game, Some(b))).filter(|_| !fits(game, mine) && !self.busy);
+        if let Some((path, name)) = other.map(|b| (b.path.to_string_lossy().into_owned(), b.name.clone())) {
+            logbook::good("Game", format!("Chose {name}: it is made for this Minecraft"));
+            self.cfg.selected_dll = Some(path);
+            self.cfg.save();
+            return;
+        }
+        match self.selected_build().map(|b| (b.compat_against(self.game.as_ref()), &b.name)) {
+            Some((Compat::Match, name)) => logbook::good("Game", format!("{name} is made for this version")),
+            Some((Compat::Mismatch(made), name)) => logbook::warn("Game", format!("{name} is made for {made}, not for this version")),
+            Some((_, name)) => logbook::warn("Game", format!("It is not known which version {name} is made for")),
+            None => {}
+        }
+    }
+
+    /// "26.71", or "Preview 1.27.22"
+    fn game_version(&self) -> Option<String> {
+        self.game.as_ref()?.short()
+    }
+
+    /// "Minecraft 26.71"
+    fn game_name(&self) -> String {
+        self.game_version().map_or("Minecraft".into(), |v| format!("Minecraft {v}"))
     }
 }
 
@@ -1043,11 +1107,6 @@ fn language_grid(ui: &mut egui::Ui, pal: &Palette, width: f32) -> Option<u8> {
 
 const NAV_H: f32 = 60.0;
 const MARGIN: f32 = 40.0;
-
-/// "1.26.7101.0" -> "26.71", the way Minecraft itself shows it.
-fn short_version(v: &str) -> String {
-    yorune_porter::build::shown_version(v).map_or_else(|| v.to_owned(), |(major, minor)| format!("{major}.{minor}"))
-}
 
 /// The picture frame of the news test, for its made-up mouse.
 #[cfg(feature = "shots")]
@@ -1532,8 +1591,7 @@ impl LauncherApp {
         if !b.pe_valid {
             return (t("This file is damaged or isn't a client").to_owned(), pal.status_err);
         }
-        let mine = self.mc_version.as_deref().map(short_version);
-        match (b.compat_against(self.mc_version.as_deref()), mine) {
+        match (b.compat_against(self.game.as_ref()), self.game_version()) {
             (Compat::Match, Some(v)) if b.made_here => (tf("Made by the updater for {}, not tested", &[&v]), pal.status_warn),
             (Compat::Match, Some(v)) => (tf("Made for your Minecraft, {}", &[&v]), pal.status_ok),
             (Compat::Mismatch(made), Some(v)) => (tf("Made for {}, but you have {}", &[&made, &v]), pal.status_warn),
@@ -1797,7 +1855,7 @@ impl LauncherApp {
             ui.add_space(18.0);
         }
 
-        let game = self.mc_version.as_deref().map(|v| format!("Minecraft {}", short_version(v))).unwrap_or("Minecraft".into());
+        let game = self.game_name();
         let several = self.games.len() > 1;
         let state = if self.busy {
             t("Getting ready").to_owned()
@@ -1806,7 +1864,7 @@ impl LauncherApp {
             tf("{} games open, Yorune in {}", &[&self.games.len(), &loaded])
         } else if self.dll_loaded {
             t("Yorune is running").to_owned()
-        } else if self.mc_pid.is_some() {
+        } else if self.mc_pid.is_some() || !self.others.is_empty() {
             tf("{} is open", &[&game])
         } else {
             tf("{} is closed", &[&game])
@@ -1834,6 +1892,9 @@ impl LauncherApp {
                 pill(ui, pal, &tf("{} favs", &[&self.ui_cfg.fav_count]), pal.accent, pal.accent_fg);
             }
         });
+        }
+        for o in &self.others {
+            ui.add(Label::new(RichText::new(tf("{} is open, but this client isn't made for it", &[&o.label])).font(body(13.5)).color(pal.status_warn)).wrap());
         }
         ui.add_space(6.0);
 
@@ -1881,7 +1942,7 @@ impl LauncherApp {
         } else if self.dll_loaded {
             big_button(ui, pal, "Loaded", size, false);
         } else if self.needs_update() {
-            let v = self.mc_version.as_deref().map(short_version).unwrap_or_default();
+            let v = self.game_version().unwrap_or_default();
             let r = big_button(ui, pal, &tf("Update for {}", &[&v]), size, true);
             over_launch = r.hovered();
             if r.clicked() {
@@ -1908,7 +1969,7 @@ impl LauncherApp {
 
         ui.horizontal(|ui| {
             if self.mc_pid.is_some() && !self.busy && link(ui, pal, "Open another Minecraft").clicked() {
-                match win::launch_extra_minecraft() {
+                match win::launch_extra_minecraft(self.game.as_ref().is_some_and(|g| g.preview)) {
                     Ok(()) => logbook::info("Game", "Started another Minecraft"),
                     Err(e) => {
                         self.status_line = Msg::raw(e.clone());
@@ -1920,7 +1981,7 @@ impl LauncherApp {
             }
             if self.mc_pid.is_none() && !self.busy {
                 if link(ui, pal, "Open Minecraft without Yorune").clicked() {
-                    match win::launch_minecraft() {
+                    match win::launch_minecraft(self.game.as_ref().is_some_and(|g| g.preview)) {
                         Ok(()) => logbook::info("Game", "Opened Minecraft without the client"),
                         Err(e) => {
                             self.status_line = Msg::raw(e.clone());
@@ -1954,15 +2015,14 @@ impl LauncherApp {
     }
 
     fn needs_update(&self) -> bool {
-        let mine = self.mc_version.as_deref();
-        self.selected_build().is_some_and(|b| matches!(b.compat_against(mine), Compat::Mismatch(_))) && self.update_source().is_some()
+        self.selected_build().is_some_and(|b| b.stale || matches!(b.compat_against(self.game.as_ref()), Compat::Mismatch(_))) && self.update_source().is_some()
     }
 
     fn start_update(&mut self, ctx: &egui::Context) {
-        let (Some(from), None) = (self.update_source(), &self.update) else { return };
+        let (Some(from), Some(game), None) = (self.update_source(), self.game.clone(), &self.update) else { return };
         let (tx, rx) = mpsc::channel();
         let now = Instant::now();
-        let version = self.mc_version.as_deref().map(short_version).unwrap_or_default();
+        let version = game.short().unwrap_or_default();
         logbook::info("Port", format!("Making a client for Minecraft {version} from {}", from.display()));
         self.update = Some(Update {
             rx,
@@ -1976,7 +2036,7 @@ impl LauncherApp {
             typist: Typist::new(),
         });
         let wake = ctx.clone();
-        updater::start(from, self.mc_version.clone(), tx, move || wake.request_repaint());
+        updater::start(from, game, tx, move || wake.request_repaint());
     }
 
     fn drain_update(&mut self) {
@@ -2186,8 +2246,8 @@ impl LauncherApp {
                     self.refresh_builds();
                 }
                 if self.update_source().is_some() {
-                    if let Some(v) = self.mc_version.as_deref().map(short_version) {
-                        let fits = self.builds.iter().any(|b| b.has_clues && b.compat_against(self.mc_version.as_deref()) == Compat::Match);
+                    if let Some(v) = self.game_version() {
+                        let fits = self.builds.iter().any(|b| b.has_clues && b.compat_against(self.game.as_ref()) == Compat::Match);
                         let label = if fits { t("Check offsets").to_owned() } else { tf("Update for {}", &[&v]) };
                         let clicked = if fits { button(ui, pal, &label, !self.busy) } else { accent_button(ui, pal, &label, !self.busy) }.clicked();
                         if clicked {
@@ -2869,11 +2929,7 @@ impl LauncherApp {
             heading(ui, pal, "Credits");
         });
         ui.add_space(4.0);
-        let mc_label = self
-            .mc_version
-            .as_deref()
-            .map(|v| format!("Minecraft {}", short_version(v)))
-            .unwrap_or_else(|| "Minecraft UWP".to_owned());
+        let mc_label = self.game_name();
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = Vec2::new(6.0, 4.0);
             pill(ui, pal, &format!("Yorune {}", self_update::version()), pal.accent, pal.accent_fg);
@@ -3168,7 +3224,6 @@ impl LauncherApp {
             // The real thing, on the game file named in YORUNE_GAME: a picture every so often until it is done.
             self.cfg.welcomed = true;
             if self.update.is_none() && self.mc_checked {
-                self.mc_version = std::env::var("YORUNE_GAME_VERSION").ok();
                 self.open_tab(Tab::Builds);
                 self.start_update(ctx);
             }

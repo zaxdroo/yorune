@@ -1,4 +1,5 @@
 use crate::lang::{self, tf};
+use crate::win::Edition;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
@@ -19,6 +20,8 @@ pub struct DllBuild {
     pub modified_epoch: u64,
     pub modified_label: String,
     pub target_ver: Option<String>,
+    /// Made for Minecraft Preview, not for the normal game.
+    pub preview: bool,
     pub pe_valid: bool,
     pub has_hbext: bool,
     pub has_cgui: bool,
@@ -26,10 +29,17 @@ pub struct DllBuild {
     pub has_clues: bool,
     /// It was made by the updater.
     pub made_here: bool,
+    /// ... by an earlier launcher: it has to be made again.
+    pub stale: bool,
 }
 
 impl DllBuild {
-    pub fn compat_against(&self, installed_mc: Option<&str>) -> Compat {
+    /// "26.71" or "Preview 1.27.22"
+    fn made_for(&self, version: &str) -> String {
+        if self.preview { format!("Preview 1.{version}") } else { version.to_owned() }
+    }
+
+    pub fn compat_against(&self, game: Option<&Edition>) -> Compat {
         let lower = self.name.to_ascii_lowercase();
         if lower.contains("(2)") || (self.target_ver.is_none() && !self.has_hbext && !self.has_cgui) {
             return Compat::Base;
@@ -37,15 +47,15 @@ impl DllBuild {
         let Some(tgt) = self.target_ver.as_deref() else {
             return Compat::Unknown;
         };
-        let Some(mc) = installed_mc else {
+        let Some((game, mc)) = game.and_then(|g| Some((g, g.version.as_deref()?))) else {
             return Compat::Unknown;
         };
         if let Some((maj, min)) = yorune_porter::build::shown_version(mc) {
             let mc_short = format!("{maj}.{min}");
-            if tgt == mc_short {
+            if tgt == mc_short && self.preview == game.preview {
                 return Compat::Match;
             } else {
-                return Compat::Mismatch(tgt.to_owned());
+                return Compat::Mismatch(self.made_for(tgt));
             }
         }
         Compat::Unknown
@@ -83,6 +93,15 @@ pub fn scan_dll_builds(dirs: &[String], extra_selected: Option<&str>) -> Vec<Dll
         try_push(PathBuf::from(sel));
     }
 
+    // The client that came with the launcher is always there: the others are made from it.
+    let home = std::env::current_exe().ok().and_then(|e| e.parent().map(Path::to_path_buf));
+    for entry in home.and_then(|d| fs::read_dir(d).ok()).into_iter().flatten().flatten() {
+        let path = entry.path();
+        if path.extension().is_some_and(|x| x.eq_ignore_ascii_case("dll")) && ends_with_clues(&path) {
+            try_push(path);
+        }
+    }
+
     for dir in dirs {
         let Ok(rd) = fs::read_dir(dir) else { continue };
         for entry in rd.flatten() {
@@ -108,6 +127,12 @@ pub fn scan_dll_builds(dirs: &[String], extra_selected: Option<&str>) -> Vec<Dll
     out
 }
 
+fn ends_with_clues(path: &Path) -> bool {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut last = Vec::new();
+    fs::File::open(path).and_then(|mut f| f.seek(SeekFrom::End(-16)).and_then(|_| f.read_to_end(&mut last))).is_ok() && yorune_porter::port::has_clues(&last)
+}
+
 pub fn strip_verbatim(p: PathBuf) -> PathBuf {
     let s = p.to_string_lossy();
     if let Some(stripped) = s.strip_prefix(r"\\?\") {
@@ -129,15 +154,19 @@ pub fn inspect_dll(path: &Path) -> Option<DllBuild> {
 
     let name = path.file_name()?.to_string_lossy().into_owned();
     let target_ver = infer_target_version(&name);
+    let preview = name.to_ascii_lowercase().contains("preview");
 
     let mut pe_valid = false;
     let mut has_hbext = false;
     let mut has_cgui = false;
-    let (mut has_clues, mut made_here) = (false, false);
+    let (mut has_clues, mut made_here, mut stale) = (false, false, false);
 
     if let Ok(bytes) = fs::read(path) {
         has_clues = yorune_porter::port::has_clues(&bytes);
         made_here = yorune_porter::port::was_made(&bytes);
+        // the first ones had no mark
+        let ours = made_here || crate::updater::folder().is_some_and(|d| path.starts_with(strip_verbatim(d.canonicalize().unwrap_or(d))));
+        stale = ours && yorune_porter::port::made_by(&bytes) != Some(crate::updater::this_updater());
         if bytes.len() >= 0x40 && &bytes[0..2] == b"MZ" {
             let pe_off = u32::from_le_bytes([bytes[0x3C], bytes[0x3D], bytes[0x3E], bytes[0x3F]]) as usize;
             if pe_off + 24 + 0x48 <= bytes.len() && &bytes[pe_off..pe_off + 4] == b"PE\0\0" {
@@ -178,11 +207,13 @@ pub fn inspect_dll(path: &Path) -> Option<DllBuild> {
         modified_epoch,
         modified_label,
         target_ver,
+        preview,
         pe_valid,
         has_hbext,
         has_cgui,
         has_clues,
         made_here,
+        stale,
     })
 }
 
@@ -224,5 +255,38 @@ fn format_age(t: Option<SystemTime>) -> String {
         tf("{}h ago", &[&(s / 3600)])
     } else {
         tf("{}d ago", &[&(s / 86_400)])
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_client_beside_the_launcher_is_always_listed() {
+        let real = ["../Yorune_26_71.dll", "../client/Yorune_26_71.dll"].iter().map(Path::new).find(|p| p.exists()).unwrap();
+        let home = std::env::current_exe().unwrap().parent().unwrap().to_path_buf();
+        let (beside, other, elsewhere) = (home.join("Yorune_26_71.dll"), home.join("unrelated.dll"), std::env::temp_dir().join(format!("yorune-builds-{}", std::process::id())));
+        fs::create_dir_all(&elsewhere).unwrap();
+        fs::copy(real, &beside).unwrap();
+        fs::write(&other, b"MZ something else").unwrap();
+        let made = elsewhere.join("Yorune_27_22_Preview.dll");
+        fs::write(&made, yorune_porter::port::made(yorune_porter::port::detach(&fs::read(real).unwrap()).0, 5)).unwrap();
+        // the Preview client is chosen, and only its folder is on the list
+        let found = scan_dll_builds(&[elsewhere.to_string_lossy().into_owned()], Some(&made.to_string_lossy()));
+        let names: Vec<_> = found.iter().map(|b| (b.name.as_str(), b.preview, b.made_here, b.has_clues)).collect();
+        assert!(names.contains(&("Yorune_27_22_Preview.dll", true, true, false)), "{names:?}");
+        assert!(names.contains(&("Yorune_26_71.dll", false, false, true)), "{names:?}");
+        assert_eq!(names.len(), 2);
+        let stale = |by: u32| {
+            fs::write(&made, yorune_porter::port::made(yorune_porter::port::detach(&fs::read(real).unwrap()).0, by)).unwrap();
+            inspect_dll(&made).unwrap().stale
+        };
+        assert!(found.iter().all(|b| b.stale == b.made_here), "another updater made it");
+        assert!(!stale(crate::updater::this_updater()) && stale(5));
+        fs::write(&made, yorune_porter::port::made(yorune_porter::port::detach(&fs::read(real).unwrap()).0, 5)).unwrap();
+        let o = crate::offsets::Offsets::read(&made, &[beside.clone()]).unwrap();
+        assert!(o.list.len() >= 260, "Create works with a made client too");
+        let _ = (fs::remove_file(beside), fs::remove_file(other), fs::remove_dir_all(elsewhere));
     }
 }

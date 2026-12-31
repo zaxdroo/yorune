@@ -1,5 +1,5 @@
 /*
- * Hitbox Bow & Crossbow Extension + Singleplayer Fly Sync for the client, 26.71
+ * Hitbox Bow & Crossbow Extension + Fly for the client, 26.71
  *
  * Hooks Hitbox::onSendPacket (Hitbox::vtable + 0xd8 = 0x1803187a8).
  * Compiled as a standalone position-independent blob mounted at RVA 0x41C000
@@ -29,6 +29,8 @@
 #define RVA_CAN_USE_KEYS    0x09CDE0u   /* GameData::canUseMoveKeys() */
 #define RVA_IS_RCLICK_DOWN  0x09CE40u   /* GameData::isRightClickDown() */
 #define RVA_IS_VALID_TARGET 0x001260u   /* Target::isValidTarget(Actor*, bool includeMobs) */
+#define RVA_TURN_CAMERA     0x468008u   /* yorune_bots: (player, {up, right}) */
+#define RVA_CAMERA_ANGLES   0x468010u   /* yorune_bots: (player, {pitch, yaw}) */
 #define RVA_FLY_ON_TICK     0x1723C0u   /* original Fly::onTick(Fly*, GameMode*) */
 #define RVA_FLY_ON_ENABLE   0x1721B0u   /* original Fly::onEnable(Fly*) */
 #define RVA_FLY_ON_DISABLE  0x173360u   /* original Fly::onDisable(Fly*) */
@@ -36,9 +38,6 @@
 /* MC 26.71 struct offsets */
 #define OFF_CI_GET_LP_VT    0x68u       /* ClientInstance::getLocalPlayer */
 #define OFF_MG_SERVER_INST  0x16B8u     /* MinecraftGame::mServerInstance (NULL on multiplayer) */
-#define OFF_SI_MINECRAFT    0xC0u       /* ServerInstance::mMinecraft */
-#define OFF_MC_GAME_SESSION 0xE0u       /* Minecraft::mGameSession */
-#define OFF_LEVEL_FETCH_VT  0x1F0u      /* Level::fetchEntity(ActorUniqueID, bool) */
 #define OFF_ACTOR_SV        0x248u      /* StateVectorComponent* {pos[3], prevPos[3], vel[3]} */
 #define OFF_ACTOR_AABB      0x250u      /* AABBShapeComponent* {min[3], max[3], width, height} */
 #define OFF_PLAYER_SUPPLIES 0x5F8u      /* PlayerInventory* */
@@ -59,10 +58,13 @@
 #define OFF_ITEM_RAWNAME    0xD8u       /* std::string mRawNameId.mStr (size +0xE8, cap +0xF0) */
 
 /* EnTT component type hashes */
-#define ENTT_SERVER_LEVEL   0x5649B5F8u /* stride 8 (ServerLevel*) */
-#define ENTT_ACTOR_UID      0x18F957AFu /* stride 8 (int64_t ActorUniqueID) */
 #define ENTT_ABILITIES      0x68B75D48u /* stride 0x5B8 (AbilitiesComponent) */
 
+#define AB_FLYING_KIND      0x174u      /* 2 = yes or no, 3 = a number */
+#define AB_FLYING           0x178u
+#define AB_SPEED_KIND       0x1A4u
+#define AB_SPEED            0x1A8u
+#define NORMAL_SPEED        0.05f
 #define OFF_FLY_SPEED       0x6Cu       /* float Fly::speed */
 #define OFF_FLY_MODE        0xC0u       /* int32_t Fly::mode (0=Creative) */
 
@@ -89,16 +91,8 @@ typedef struct {
 } GlobalState;
 
 typedef struct {
-    void   *saved_sp;
-    uint8_t saved;
-    uint8_t flying_type;
-    uint8_t flying_val;
-    uint8_t mayfly_type;
-    uint8_t mayfly_val;
-    uint8_t speed_type;
-    uint8_t pad0;
-    uint8_t pad1;
-    float   speed_val;
+    void   *player;             /* the one that flies */
+    int32_t hold;               /* ticks in which the flying is held */
 } FlySpState;
 
 static GlobalState g_state;
@@ -663,17 +657,12 @@ void hitbox_on_send_packet(void *self, void *pkt) {
 }
 
 /* ============================================================================
- * Singleplayer Server-Authoritative Fly Sync
+ * Fly on the player's side. The server's side is in serverfly_26_71.h.
  *
- * MC Bedrock 1.21.80+ enforces Server-Authoritative Movement even in
- * singleplayer via the integrated ServerInstance. the client's Fly only updates
- * LocalPlayer's AbilitiesComponent / StateVectorComponent, causing the local
- * ServerPlayer to disagree and send CorrectPlayerMovePredictionPacket back.
- *
- * When hosting a local world (MinecraftGame::mServerInstance != NULL), sync
- * ServerPlayer's AbilitiesComponent (and StateVectorComponent for non-Creative
- * modes) while Fly is active, and restore original abilities on disable.
- * On multiplayer servers mServerInstance is NULL, so this is a clean no-op.
+ * "Creative Fly Speed" counts in normal Creative speeds: the game's own number for that is 0.05, and the first Fly wrote
+ * the setting straight into it, twenty times too fast.
+ * A server that has not heard of the flying yet says "you do not fly" once. So right after switching Fly on, or after
+ * joining a world with it on, the flying is held for a second. Later, jumping twice stops and starts it.
  * ============================================================================ */
 
 static void *entt_try_get(uint8_t *reg, uint32_t entity, uint32_t type_hash, uint32_t stride) {
@@ -725,151 +714,51 @@ static void *entt_try_get(uint8_t *reg, uint32_t entity, uint32_t type_hash, uin
     return (void *)(dpage + (uint64_t)(dense & 0x7Fu) * (uint64_t)stride);
 }
 
-static void *get_local_server_player(uint8_t *dll_base, void **out_lp) {
-    void *ci = *(void **)(dll_base + RVA_CLIENT_INSTANCE);
-    if (!ci) return (void *)0;
-
-    typedef void *(*get_lp_fn)(void *);
-    void *lp = ((get_lp_fn)(*(void ***)ci)[OFF_CI_GET_LP_VT / 8])(ci);
-    if (!lp) return (void *)0;
-    if (out_lp) *out_lp = lp;
-
-    uint8_t *mg = *(uint8_t **)(dll_base + RVA_MINECRAFT_GAME);
-    if (!mg) return (void *)0;
-
-    uint8_t *si = *(uint8_t **)(mg + OFF_MG_SERVER_INST);
-    if (!si) return (void *)0; /* Multiplayer server -> safe no-op */
-
-    uint8_t *mc = *(uint8_t **)(si + OFF_SI_MINECRAFT);
-    if (!mc) return (void *)0;
-
-    uint8_t *gs = *(uint8_t **)(mc + OFF_MC_GAME_SESSION);
-    if (!gs) return (void *)0;
-
-    void **sl_slot = (void **)entt_try_get(
-        *(uint8_t **)(gs + 0x18), *(uint32_t *)(gs + 0x20), ENTT_SERVER_LEVEL, 8u
-    );
-    if (!sl_slot || !*sl_slot) return (void *)0;
-    void *server_level = *sl_slot;
-
-    int64_t *uid_slot = (int64_t *)entt_try_get(
-        *(uint8_t **)((uint8_t *)lp + 0x10), *(uint32_t *)((uint8_t *)lp + 0x18), ENTT_ACTOR_UID, 8u
-    );
-    if (!uid_slot) return (void *)0;
-    int64_t uid = *uid_slot;
-
-    typedef void *(*fetch_entity_fn)(void *, int64_t, uint8_t);
-    void *sp = ((fetch_entity_fn)(*(void ***)server_level)[OFF_LEVEL_FETCH_VT / 8])(server_level, uid, 0);
-    if (!sp || sp == lp) return (void *)0;
-    return sp;
+static uint8_t *fly_abilities(uint8_t *self, void **player) {
+    uint8_t *lp = *(uint8_t **)(get_dll_base() + 0x3BA1D8u);              /* RVA_LOCAL_PLAYER: Fly has just looked it up */
+    int32_t mode = self ? *(int32_t *)(self + OFF_FLY_MODE) : -1;
+    if (!lp || (mode != 0 && mode != 6)) return (uint8_t *)0;             /* Creative and LifeBoat use the game's own flying */
+    *player = lp;
+    return (uint8_t *)entt_try_get(*(uint8_t **)(lp + 0x10), *(uint32_t *)(lp + 0x18), ENTT_ABILITIES, 0x5B8u);
 }
 
-static void fly_sp_save_if_needed(void *sp, uint8_t *sp_ab) {
-    if (g_fly_sp.saved && g_fly_sp.saved_sp == sp) return;
-    g_fly_sp.saved_sp    = sp;
-    g_fly_sp.saved       = 1;
-    g_fly_sp.flying_type = sp_ab[0x174];
-    g_fly_sp.flying_val  = sp_ab[0x178];
-    g_fly_sp.mayfly_type = sp_ab[0x180];
-    g_fly_sp.mayfly_val  = sp_ab[0x184];
-    g_fly_sp.speed_type  = sp_ab[0x1A4];
-    g_fly_sp.speed_val   = *(float *)(sp_ab + 0x1A8);
+static void fly_hold(void *self) {
+    void *lp;
+    uint8_t *ab = fly_abilities((uint8_t *)self, &lp);
+    if (!ab) return;
+    if (g_fly_sp.player != lp) {
+        g_fly_sp.player = lp;
+        g_fly_sp.hold = 20;
+    }
+    if (g_fly_sp.hold > 0) {
+        g_fly_sp.hold--;
+        ab[AB_FLYING_KIND] = 2;
+        ab[AB_FLYING] = 1;
+    }
+    ab[AB_SPEED_KIND] = 3;
+    *(float *)(ab + AB_SPEED) = *(float *)((uint8_t *)self + OFF_FLY_SPEED) * NORMAL_SPEED;
 }
 
 void fly_sp_on_enable(void *self) {
-    uint8_t *dll_base = get_dll_base();
     typedef void (*fly_enable_fn)(void *);
-    ((fly_enable_fn)(dll_base + RVA_FLY_ON_ENABLE))(self);
-
-    if (!self) return;
-    void *lp = (void *)0;
-    void *sp = get_local_server_player(dll_base, &lp);
-    if (!sp) return;
-
-    uint8_t *sp_ab = (uint8_t *)entt_try_get(
-        *(uint8_t **)((uint8_t *)sp + 0x10), *(uint32_t *)((uint8_t *)sp + 0x18), ENTT_ABILITIES, 0x5B8u
-    );
-    if (!sp_ab) return;
-
-    fly_sp_save_if_needed(sp, sp_ab);
-    float speed = *(float *)((uint8_t *)self + OFF_FLY_SPEED);
-    sp_ab[0x174] = 2; /* Ability::Type::Bool */
-    sp_ab[0x178] = 1; /* flying = true */
-    sp_ab[0x180] = 2;
-    sp_ab[0x184] = 1; /* mayfly = true */
-    sp_ab[0x1A4] = 3; /* Ability::Type::Float */
-    *(float *)(sp_ab + 0x1A8) = speed;
+    ((fly_enable_fn)(get_dll_base() + RVA_FLY_ON_ENABLE))(self);
+    g_fly_sp.player = (void *)0;
+    fly_hold(self);
 }
 
 void fly_sp_on_tick(void *self, void *gm) {
-    uint8_t *dll_base = get_dll_base();
     typedef void (*fly_tick_fn)(void *, void *);
-    ((fly_tick_fn)(dll_base + RVA_FLY_ON_TICK))(self, gm);
-
-    if (!self) return;
-    void *lp = (void *)0;
-    void *sp = get_local_server_player(dll_base, &lp);
-    if (!sp || !lp) return;
-
-    uint8_t *sp_ab = (uint8_t *)entt_try_get(
-        *(uint8_t **)((uint8_t *)sp + 0x10), *(uint32_t *)((uint8_t *)sp + 0x18), ENTT_ABILITIES, 0x5B8u
-    );
-    if (!sp_ab) return;
-
-    fly_sp_save_if_needed(sp, sp_ab);
-
-    int32_t mode = *(int32_t *)((uint8_t *)self + OFF_FLY_MODE);
-    float speed  = *(float *)((uint8_t *)self + OFF_FLY_SPEED);
-
-    sp_ab[0x180] = 2;
-    sp_ab[0x184] = 1; /* mayfly = true */
-    sp_ab[0x1A4] = 3;
-    *(float *)(sp_ab + 0x1A8) = speed;
-
-    if (mode == 0) {
-        /* Creative Fly: mirror LocalPlayer's current flying bit so double-tap & landing match */
-        uint8_t *lp_ab = (uint8_t *)entt_try_get(
-            *(uint8_t **)((uint8_t *)lp + 0x10), *(uint32_t *)((uint8_t *)lp + 0x18), ENTT_ABILITIES, 0x5B8u
-        );
-        sp_ab[0x174] = 2;
-        sp_ab[0x178] = lp_ab ? lp_ab[0x178] : 1;
-    } else {
-        /* Non-Creative Fly modes: keep ServerPlayer flying & sync StateVectorComponent pos/vel */
-        sp_ab[0x174] = 2;
-        sp_ab[0x178] = 1;
-        float *lp_sv = *(float **)((uint8_t *)lp + OFF_ACTOR_SV);
-        float *sp_sv = *(float **)((uint8_t *)sp + OFF_ACTOR_SV);
-        if (lp_sv && sp_sv) {
-            for (int i = 0; i < 9; i++) {
-                sp_sv[i] = lp_sv[i];
-            }
-        }
-    }
+    ((fly_tick_fn)(get_dll_base() + RVA_FLY_ON_TICK))(self, gm);
+    fly_hold(self);
 }
 
 void fly_sp_on_disable(void *self) {
-    uint8_t *dll_base = get_dll_base();
     typedef void (*fly_disable_fn)(void *);
-    ((fly_disable_fn)(dll_base + RVA_FLY_ON_DISABLE))(self);
-
-    if (!g_fly_sp.saved) return;
-    void *lp = (void *)0;
-    void *sp = get_local_server_player(dll_base, &lp);
-    if (sp && sp == g_fly_sp.saved_sp) {
-        uint8_t *sp_ab = (uint8_t *)entt_try_get(
-            *(uint8_t **)((uint8_t *)sp + 0x10), *(uint32_t *)((uint8_t *)sp + 0x18), ENTT_ABILITIES, 0x5B8u
-        );
-        if (sp_ab) {
-            sp_ab[0x174] = g_fly_sp.flying_type;
-            sp_ab[0x178] = g_fly_sp.flying_val;
-            sp_ab[0x180] = g_fly_sp.mayfly_type;
-            sp_ab[0x184] = g_fly_sp.mayfly_val;
-            sp_ab[0x1A4] = g_fly_sp.speed_type;
-            *(float *)(sp_ab + 0x1A8) = g_fly_sp.speed_val;
-        }
-    }
-    g_fly_sp.saved = 0;
-    g_fly_sp.saved_sp = (void *)0;
+    ((fly_disable_fn)(get_dll_base() + RVA_FLY_ON_DISABLE))(self);
+    g_fly_sp.player = (void *)0;
+    void *lp;
+    uint8_t *ab = fly_abilities((uint8_t *)self, &lp);
+    if (ab && !(*(float *)(ab + AB_SPEED) > 0.0f)) *(float *)(ab + AB_SPEED) = NORMAL_SPEED;       /* it had none to give back */
 }
 
 /* ============================================================================
@@ -1391,7 +1280,8 @@ uint8_t kb_keyhook_keydown(int vk, uint8_t *cancel) {
 #define RVA_DELTA_TIME          0x3BA31Cu   /* float GameData::deltaTime */
 #define RVA_FRAME_COUNT         0x3BA320u   /* uint32_t GameData::frameCount */
 #define RVA_FREECAM_ON_ENABLE   0x19BD70u   /* original Freecam::onEnable(void*) */
-#define ENTT_MOVE_INPUT         0x018B1887u /* MoveInputComponent (stride 0x64) */
+#define ENTT_MOVE_INPUT         0x018B1887u /* MoveInputComponent */
+#define MOVE_INPUT_SIZE         0x64u
 
 static float    g_freecam_dummy[24];
 static int64_t  g_dt_prev_ms;
@@ -1495,7 +1385,7 @@ void freecam_on_tick(void *self, void *gm) {
     if (!lp) return;
     uint8_t *reg = *(uint8_t **)(lp + 0x10);
     uint32_t ent = *(uint32_t *)(lp + 0x18);
-    uint8_t *mic = (uint8_t *)entt_try_get(reg, ent, ENTT_MOVE_INPUT, 0x64u);
+    uint8_t *mic = (uint8_t *)entt_try_get(reg, ent, ENTT_MOVE_INPUT, MOVE_INPUT_SIZE);
     freecam_clear_move_input(mic);
 }
 
@@ -2594,7 +2484,7 @@ static void swordbot_release_move(uint8_t *base, void *lp) {
 
     uint8_t *reg = *(uint8_t **)((uint8_t *)lp + 0x10u);
     uint32_t ent = *(uint32_t *)((uint8_t *)lp + 0x18u);
-    uint8_t *mic = (uint8_t *)entt_try_get(reg, ent, ENTT_MOVE_INPUT, 0x64u);
+    uint8_t *mic = (uint8_t *)entt_try_get(reg, ent, ENTT_MOVE_INPUT, MOVE_INPUT_SIZE);
     if (mic) {
         mic[0x10] &= 0x7Fu;
         mic[0x11] &= 0x1Eu;
@@ -2872,15 +2762,19 @@ static float swordbot_calc_eat_risk(
     return (float)hits * hit_dmg;
 }
 
-/* Calls GameMode::useItem (gm->vt+0x58, MC 26.71 InteractionResult* (gm, sret, stack, 0)) */
+/* What the mouse button does (game + 0x3A9F070): it tells the server and uses the item. The function in the table (gm->vt+0x58)
+ * only does the second half: the food never went down, because the server had not heard of it. */
+#define MC_USE_ITEM          0x3A9F070u
 static void swordbot_trigger_use_item(void *gm, void *stack) {
     if (!gm || !stack) return;
     void **gm_vt = *(void ***)gm;
-    if (!gm_vt || !gm_vt[0x58 / 8]) return;
-    struct { uint32_t res; uint32_t pad; } out_res;
-    out_res.res = 0; out_res.pad = 0;
-    typedef void *(*use_item_fn)(void *, void *, void *, uint8_t);
-    ((use_item_fn)gm_vt[0x58 / 8])(gm, &out_res, stack, 0);
+    uint32_t use = ROOMY(MC_USE_ITEM);
+    typedef uint8_t *(*module_fn)(void *);
+    uint8_t *base = get_dll_base(), *game = (*(module_fn *)(base + RVA_IAT_GETMODHANDLEW))((void *)0);
+    if (!gm_vt || !use || !game) return;
+    uint32_t out_res[4] = {0, 0, 0, 0};
+    typedef void *(*use_item_fn)(void *, void *, void *, uint32_t);
+    ((use_item_fn)(game + use))(gm, out_res, stack, 0);
 }
 
 /* Scores a hotbar weapon: swords highest by tier, axes as fallback. */
@@ -3524,7 +3418,7 @@ static void swordbot_on_tick(void *self, void *gm) {
 
         uint8_t *reg = *(uint8_t **)((uint8_t *)lp + 0x10u);
         uint32_t ent = *(uint32_t *)((uint8_t *)lp + 0x18u);
-        uint8_t *mic = (uint8_t *)entt_try_get(reg, ent, ENTT_MOVE_INPUT, 0x64u);
+        uint8_t *mic = (uint8_t *)entt_try_get(reg, ent, ENTT_MOVE_INPUT, MOVE_INPUT_SIZE);
         swordbot_apply_move_input(mic);
     } else {
         swordbot_release_move(base, lp);
@@ -3592,8 +3486,11 @@ static void swordbot_on_level_render(void *self) {
 
     uint8_t *lp = *(uint8_t **)(base + RVA_LOCAL_PLAYER);
     if (!lp) return;
-    float *rot = *(float **)(lp + OFF_ACTOR_ROT);
-    if (!rot) return;
+    /* The camera turns the player, not the other way round: see cameraturn_26_71.h */
+    typedef void (*turn_fn)(void *, const float *);
+    typedef int (*angles_fn)(void *, float *);
+    float rot[2];
+    if (!((angles_fn)(base + RVA_CAMERA_ANGLES))(lp, rot)) return;
 
     float dt = *(float *)(base + RVA_DELTA_TIME);
     if (dt < 0.001f) dt = 0.001f;
@@ -3602,23 +3499,8 @@ static void swordbot_on_level_render(void *self) {
     float alpha = dt * 16.0f;
     if (alpha > 0.65f) alpha = 0.65f;
 
-    float dyaw = sb_wrap_deg(g_sb.aim_yaw - rot[1]);
-    float dpitch = g_sb.aim_pitch - rot[0];
-
-    float new_yaw = sb_wrap_deg(rot[1] + dyaw * alpha);
-    float new_pitch = rot[0] + dpitch * alpha;
-    if (new_pitch > 89.5f) new_pitch = 89.5f;
-    if (new_pitch < -89.5f) new_pitch = -89.5f;
-
-    rot[0] = new_pitch;
-    rot[1] = new_yaw;
-
-    uint8_t *reg = *(uint8_t **)(lp + 0x10u);
-    uint32_t ent = *(uint32_t *)(lp + 0x18u);
-    float *head_rot = (float *)entt_try_get(reg, ent, ENTT_ACTOR_HEAD_ROT, 8u);
-    if (head_rot) {
-        head_rot[0] = new_yaw;
-    }
+    float by[2] = {(rot[0] - g_sb.aim_pitch) * alpha, sb_wrap_deg(g_sb.aim_yaw - rot[1]) * alpha};
+    ((turn_fn)(base + RVA_TURN_CAMERA))(lp, by);
 }
 
 /* IModule::vt+0x88 (onMove): Apply bot movement flags inside Hook [6] MoveInput pipeline */

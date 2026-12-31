@@ -74,10 +74,10 @@ impl LauncherApp {
 
         // ---- how the game is doing
         let line = Rect::from_min_max(Pos2::new(left, full.bottom() - 40.0), Pos2::new(left + width, full.bottom() - 12.0));
-        let game = self.mc_version.as_deref().map(|v| format!("Minecraft {}", short_version(v))).unwrap_or("Minecraft".into());
+        let game = self.game_name();
         let (dot, word) = if self.dll_loaded {
             (pal.status_ok, t("Yorune is running").to_owned())
-        } else if self.mc_pid.is_some() {
+        } else if self.mc_pid.is_some() || !self.others.is_empty() {
             (pal.status_warn, tf("{} is open", &[&game]))
         } else {
             (pal.ink_soft, tf("{} is closed", &[&game]))

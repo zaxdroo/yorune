@@ -77,7 +77,9 @@ pub fn build(client: &[u8], port: &Port, found: &Found, version: (u32, u32)) -> 
         }
     }
     let places = &port.version;
-    for (at, v) in [(places.major_at, version.0), (places.tens_at, version.1 / 10)] {
+    // 1.26.71.1 -> 26 and 7
+    let inside = found.file_version.map_or(version, |v| (v[1], v[2]));
+    for (at, v) in [(places.major_at, inside.0), (places.tens_at, inside.1 / 10)] {
         out[at as usize..at as usize + 4].copy_from_slice(&v.to_le_bytes());
     }
     let shown = format!("{}.{}", version.0, version.1);

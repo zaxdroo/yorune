@@ -9,6 +9,7 @@ printf '%s\n' 'ENTRY(extras_entry_table)' 'SECTIONS {' '  . = 0x18045C000;' \
 gcc -Os -ffreestanding -fno-builtin -fno-tree-loop-distribute-patterns -fno-stack-protector -fno-exceptions \
     -fno-jump-tables -fno-ident -fno-asynchronous-unwind-tables -fno-unwind-tables -mno-stack-arg-probe -Wall -Wno-unused-function \
     -c yorune_extras_26_71.c -o "$t/extras.o"
+if objdump -r "$t/extras.o" | grep -q ADDR64; then echo "absolute addresses in the code: they are wrong once the client is loaded elsewhere"; exit 1; fi
 ld -T "$t/extras.ld" -o "$t/extras.exe" "$t/extras.o"
 objcopy -O binary -j .text "$t/extras.exe" yorune_extras_26_71.bin
 echo "blob $(stat -c %s yorune_extras_26_71.bin) bytes, ends at $(nm "$t/extras.exe" | awk '$3=="_extras_end"{print $1}')"

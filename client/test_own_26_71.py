@@ -113,7 +113,7 @@ def scene(name):
         check_that("your module is added next to all the others", "HighJump" in w.mods and "XrayBot" in w.mods and "AutoTool" in w.mods)
         check_that("its settings too", ("Power", "How high") in w.settings and ("Ground", "On the ground") in w.settings)
         table = w.u(w.mods["HighJump"])
-        check_that("every function it answers exists", all(BASE <= w.u(table + 8 * i) < BASE + 0x498000 for i in range(40)))
+        check_that("every function it answers exists", all(BASE <= w.u(table + 8 * i) < BASE + 0x4F0000 for i in range(40)))
         check_that("the launcher is told that it is fine", w.status()[0].get("HighJump", [""])[0] == "ok")
         w.put_floats(w.mods["HighJump"] + 0x60, [0.6]); w.mu.mem_write(w.mods["HighJump"] + 0x68, b"\1")
         speed = w.u(w.lp + 0x248) + 28
@@ -181,14 +181,14 @@ def scene(name):
             try:
                 w = Own(bytes(b))
                 for m in w.mods:
-                    if m not in ("XrayBot", "BaseFinder") and m not in extras.NAMES: w.run(m), w.run(m, DRAW), w.run(m, ENABLE)
+                    if m not in ("XrayBot", "BaseFinder", "AimAssist") and m not in extras.NAMES: w.run(m), w.run(m, DRAW), w.run(m, ENABLE)
                 calm += 1
                 if i == 2: told = any("another client" in l for l in w.status()[1]) or w.status() == ({}, [])
             except Exception as e: print("      ", i, type(e).__name__, e)
         check_that("damaged files do no harm", calm == 24); check_that("one for another client is not run", told)
         w = Own(good); w.files.clear(); check_that("nor does a missing file", w.words("HighJump", 2) is not None)
     if name == "none":
-        w = Own(b""); check_that("without own modules everything is as before", sorted(w.mods) == sorted(extras.NAMES + ["XrayBot", "BaseFinder"]) and not w.popups)
+        w = Own(b""); check_that("without own modules everything is as before", sorted(w.mods) == sorted(extras.NAMES + ["XrayBot", "BaseFinder", "AimAssist"]) and not w.popups)
 
 
 def part(name):

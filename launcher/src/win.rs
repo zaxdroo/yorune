@@ -1,4 +1,5 @@
 use crate::logbook::detail;
+use crate::builds::{Compat, DllBuild};
 use std::ffi::OsStr;
 use std::os::windows::ffi::OsStrExt;
 use std::os::windows::process::CommandExt;
@@ -206,30 +207,54 @@ pub fn meaning(code: u32) -> &'static str {
     }
 }
 
-pub fn find_minecraft_pid() -> Option<u32> {
-    unsafe {
-        let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
-        if snap == INVALID_HANDLE_VALUE {
-            return None;
-        }
-        let mut pe: PROCESSENTRY32W = std::mem::zeroed();
-        pe.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
-        let mut found = None;
-        if Process32FirstW(snap, &mut pe) != 0 {
-            loop {
-                let exe = from_wide_null(&pe.szExeFile);
-                if exe.eq_ignore_ascii_case(target()) {
-                    found = Some(pe.th32ProcessID);
-                    break;
-                }
-                if Process32NextW(snap, &mut pe) == 0 {
-                    break;
-                }
-            }
-        }
-        CloseHandle(snap);
-        found
+/// Which Minecraft a program is. The normal game and the Preview have the same program name.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Edition {
+    pub preview: bool,
+    pub version: Option<String>,
+}
+
+impl Edition {
+    /// Read from the file that comes with the game, beside its program.
+    pub fn of(program: &Path) -> Self {
+        let manifest = program.parent().and_then(|d| std::fs::read(d.join("appxmanifest.xml")).ok()).unwrap_or_default();
+        let manifest = String::from_utf8_lossy(&manifest);
+        let identity = manifest.split_once("<Identity").and_then(|(_, rest)| rest.split_once('>')).map_or("", |(tag, _)| tag);
+        let value = |name: &str| {
+            let at = identity.match_indices(name).map(|(at, _)| at).find(|&at| identity[..at].ends_with(char::is_whitespace) && identity[at + name.len()..].starts_with("=\""))?;
+            identity[at + name.len() + 2..].split('"').next().map(str::to_owned)
+        };
+        let name = value("Name").unwrap_or_else(|| program.to_string_lossy().into_owned()).to_ascii_lowercase();
+        Self { preview: ["minecraftwindowsbeta", "minecraft preview"].iter().any(|p| name.contains(p)), version: value("Version") }
     }
+
+    pub fn of_running(pid: u32) -> Self {
+        Watch::open(pid).and_then(|w| w.program()).map(|p| Self::of(&p)).unwrap_or_default()
+    }
+
+    /// The short name: "26.71", or "Preview 1.27.22".
+    pub fn short(&self) -> Option<String> {
+        let v = self.version.as_deref()?;
+        if self.preview {
+            return Some(format!("Preview {}", v.strip_suffix(".0").unwrap_or(v)));
+        }
+        Some(yorune_porter::build::shown_version(v).map_or_else(|| v.to_owned(), |(major, minor)| format!("{major}.{minor}")))
+    }
+
+    /// Whether a client may be loaded into it. A Preview changes all the time, so only a client made for exactly that one.
+    pub fn takes(&self, client: Option<&DllBuild>) -> bool {
+        if self.preview { client.is_some_and(|c| c.compat_against(Some(self)) == Compat::Match) } else { !client.is_some_and(|c| c.preview) }
+    }
+
+    pub fn label(&self) -> String {
+        let version = self.version.as_deref().map_or(String::new(), |v| format!(" {}", v.strip_suffix(".0").unwrap_or(v)));
+        format!("Minecraft{}{version}", if self.preview { " Preview" } else { "" })
+    }
+}
+
+/// The running game this client belongs into; the one that was opened first.
+pub fn find_game(client: Option<&DllBuild>) -> Option<u32> {
+    minecraft_instances().into_iter().map(|(pid, _)| pid).find(|&pid| Edition::of_running(pid).takes(client))
 }
 
 /// Every running copy of the game with how long ago it was started, oldest first.
@@ -275,41 +300,63 @@ fn process_age(pid: u32) -> Duration {
     }
 }
 
-/// Where the game is installed. The WindowsApps folder is only a link, so follow it.
-fn game_folder() -> Option<PathBuf> {
-    let out = Command::new("powershell")
-        .args(["-NoProfile", "-NonInteractive", "-Command",
-               "(Get-AppxPackage -Name Microsoft.MinecraftUWP | Select-Object -First 1).InstallLocation"])
-        .creation_flags(CREATE_NO_WINDOW)
-        .output()
-        .ok()?;
-    let installed = PathBuf::from(String::from_utf8_lossy(&out.stdout).trim());
-    if installed.as_os_str().is_empty() {
-        return None;
+/// A Minecraft on this computer.
+#[derive(Clone, Debug)]
+pub struct Installed {
+    pub edition: Edition,
+    folder: PathBuf,
+}
+
+/// The normal game first, then the Preview; whichever are there.
+pub fn installed_games() -> Vec<Installed> {
+    #[cfg(feature = "shots")]
+    if let Some(p) = std::env::var_os("YORUNE_GAME").map(PathBuf::from) {
+        let edition = Edition { preview: std::env::var_os("YORUNE_GAME_PREVIEW").is_some(), version: std::env::var("YORUNE_GAME_VERSION").ok() };
+        return vec![Installed { edition, folder: p.parent().map(Path::to_path_buf).unwrap_or_default() }];
     }
-    Some(std::fs::read_link(&installed).map(crate::builds::strip_verbatim).unwrap_or(installed))
+    let ask = "foreach ($n in 'Microsoft.MinecraftUWP','Microsoft.MinecraftWindowsBeta') { Get-AppxPackage -Name $n | Select-Object -First 1 | ForEach-Object { $_.Name + '|' + $_.Version + '|' + $_.InstallLocation } }";
+    let Ok(out) = Command::new("powershell").args(["-NoProfile", "-NonInteractive", "-Command", ask]).creation_flags(CREATE_NO_WINDOW).output() else { return Vec::new() };
+    read_installed(&String::from_utf8_lossy(&out.stdout))
+}
+
+fn read_installed(lines: &str) -> Vec<Installed> {
+    let one = |line: &str| {
+        let mut parts = line.trim().splitn(3, '|');
+        let (name, version, folder) = (parts.next()?, parts.next()?, PathBuf::from(parts.next()?));
+        let known = version.starts_with(|c: char| c.is_ascii_digit()) && !folder.as_os_str().is_empty();
+        // The WindowsApps folder is only a link, so follow it.
+        known.then(|| Installed {
+            edition: Edition { preview: name.ends_with("Beta"), version: Some(version.to_owned()) },
+            folder: std::fs::read_link(&folder).map(crate::builds::strip_verbatim).unwrap_or(folder),
+        })
+    };
+    lines.lines().filter_map(one).collect()
+}
+
+fn game_folder(preview: bool) -> Option<PathBuf> {
+    installed_games().into_iter().find(|g| g.edition.preview == preview).map(|g| g.folder)
 }
 
 /// The game's program file.
-pub fn game_program() -> Option<PathBuf> {
+pub fn game_program(preview: bool) -> Option<PathBuf> {
     #[cfg(feature = "shots")]
     if let Some(p) = std::env::var_os("YORUNE_GAME") {
         return Some(p.into());
     }
-    game_folder().map(|d| d.join(TARGET_EXE)).filter(|p| p.is_file())
+    game_folder(preview).map(|d| d.join(TARGET_EXE)).filter(|p| p.is_file())
 }
 
 /// Windows lets only one copy of the installed game run: a program started from the game's folder
 /// gets the game's app identity and hands over to the copy already open. The same files reached
 /// from another folder get no identity and run on their own. So make that other folder out of links
 /// (hard links for the files, junctions for the folders), which takes no extra disk space.
-fn linked_copy(game: &Path) -> Result<PathBuf, String> {
+fn linked_copy(game: &Path, preview: bool) -> Result<PathBuf, String> {
     let fail = |what: &str, e: std::io::Error| format!("Could not prepare the second game folder ({what}: {e})");
     let drive = game.components().next().ok_or("Minecraft's folder has no drive")?;
     // hard links only work on the drive the game is on
     let copy = match std::env::var_os("LOCALAPPDATA").map(PathBuf::from) {
-        Some(data) if data.components().next() == Some(drive) => data.join("Yorune").join("extra-game"),
-        _ => PathBuf::from(drive.as_os_str()).join(r"\YoruneExtraGame"),
+        Some(data) if data.components().next() == Some(drive) => data.join("Yorune").join(if preview { "extra-preview" } else { "extra-game" }),
+        _ => PathBuf::from(drive.as_os_str()).join(if preview { r"\YoruneExtraPreview" } else { r"\YoruneExtraGame" }),
     };
     std::fs::create_dir_all(&copy).map_err(|e| fail("folder", e))?;
     let mut linked = 0;
@@ -347,12 +394,12 @@ fn linked_copy(game: &Path) -> Result<PathBuf, String> {
 }
 
 /// Opens one more copy of the game.
-pub fn launch_extra_minecraft() -> Result<(), String> {
-    if minecraft_instances().is_empty() {
-        return launch_minecraft();
+pub fn launch_extra_minecraft(preview: bool) -> Result<(), String> {
+    if !minecraft_instances().iter().any(|&(pid, _)| Edition::of_running(pid).preview == preview) {
+        return launch_minecraft(preview);
     }
-    let game = game_folder().ok_or("Could not find where Minecraft is installed")?;
-    let copy = linked_copy(&game)?;
+    let game = game_folder(preview).ok_or("Could not find where Minecraft is installed")?;
+    let copy = linked_copy(&game, preview)?;
     start_alone(&copy.join(TARGET_EXE), &copy)
 }
 
@@ -476,28 +523,9 @@ pub fn find_module(pid: u32, dll_name_or_path: &Path) -> Option<(usize, u32)> {
     }
 }
 
-pub fn detect_installed_mc_version() -> Option<String> {
-    let out = Command::new("powershell")
-        .args([
-            "-NoProfile",
-            "-NonInteractive",
-            "-Command",
-            "(Get-AppxPackage -Name Microsoft.MinecraftUWP | Select-Object -First 1).Version",
-        ])
-        .creation_flags(CREATE_NO_WINDOW)
-        .output()
-        .ok()?;
-    let s = String::from_utf8_lossy(&out.stdout).trim().to_owned();
-    if !s.is_empty() && s.chars().next().is_some_and(|c| c.is_ascii_digit()) {
-        Some(s)
-    } else {
-        None
-    }
-}
-
-pub fn launch_minecraft() -> Result<(), String> {
+pub fn launch_minecraft(preview: bool) -> Result<(), String> {
     let op = to_wide_null(OsStr::new("open"));
-    let uri = to_wide_null(OsStr::new("minecraft://"));
+    let uri = to_wide_null(OsStr::new(if preview { "minecraft-preview://" } else { "minecraft://" }));
     let res = unsafe {
         ShellExecuteW(
             std::ptr::null_mut(),
@@ -650,6 +678,43 @@ pub fn load_dll_into_process(pid: u32, dll_path: &Path) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn client(made_for: &str) -> DllBuild {
+        DllBuild { path: "Yorune.dll".into(), name: "Yorune.dll".into(), size_bytes: 1, modified_epoch: 0, modified_label: String::new(), target_ver: Some(made_for.into()), pe_valid: true, has_hbext: true, has_cgui: true, has_clues: true, made_here: false, stale: false, preview: made_for.starts_with("27") }
+    }
+
+    #[test]
+    fn a_preview_is_not_the_normal_game() {
+        let folder = std::env::temp_dir().join(format!("yorune-edition-{}", std::process::id()));
+        let game = |sub: &str, manifest: Option<&str>| {
+            let d = folder.join(sub);
+            std::fs::create_dir_all(&d).unwrap();
+            if let Some(m) = manifest { std::fs::write(d.join("appxmanifest.xml"), m).unwrap(); }
+            Edition::of(&d.join(TARGET_EXE))
+        };
+        let xml = |name: &str, version: &str| format!("<?xml version=\"1.0\"?><Package xmlns=\"x\"><Identity Name=\"{name}\"\n  Publisher=\"CN=Name of Microsoft\" Version=\"{version}\" ProcessorArchitecture=\"x64\" /><Properties Version=\"9\"/></Package>");
+        let normal = game("a", Some(&xml("Microsoft.MinecraftUWP", "1.26.7101.0")));
+        let preview = game("b", Some(&xml("Microsoft.MinecraftWindowsBeta", "1.27.22.0")));
+        assert_eq!(normal, Edition { preview: false, version: Some("1.26.7101.0".into()) });
+        assert_eq!(preview, Edition { preview: true, version: Some("1.27.22.0".into()) });
+        assert_eq!((normal.label(), preview.label()), ("Minecraft 1.26.7101".into(), "Minecraft Preview 1.27.22".into()));
+        let (old, new) = (client("26.71"), client("27.22"));
+        assert!(normal.takes(Some(&old)) && normal.takes(None), "the normal game works as before");
+        assert!(!preview.takes(Some(&old)) && !preview.takes(None), "a client for 26.71 stays out of the Preview");
+        assert!(preview.takes(Some(&new)), "one made for that very Preview may go in");
+        assert!(!normal.takes(Some(&new)), "and stays out of the normal game");
+        let finished = Edition { preview: false, version: Some("1.27.2201.0".into()) };
+        assert!(!finished.takes(Some(&new)), "also when the normal game gets the same number");
+        assert_eq!((normal.short(), preview.short(), Edition::default().short()), (Some("26.71".into()), Some("Preview 1.27.22".into()), None));
+        assert_eq!(new.compat_against(Some(&normal)), Compat::Mismatch("Preview 1.27.22".into()));
+        let both = read_installed("Microsoft.MinecraftUWP|1.26.7101.0|C:\\nowhere a\r\nMicrosoft.MinecraftWindowsBeta|1.27.22.0|C:\\nowhere b\r\n\r\nrubbish\r\n");
+        assert_eq!(both.iter().map(|g| g.edition.clone()).collect::<Vec<_>>(), [normal.clone(), preview.clone()]);
+        // without that file only the folder's name is left; an unknown version never fits a Preview
+        let named = game("Minecraft Preview for Windows", None);
+        assert!(named.preview && !named.takes(Some(&old)) && !named.takes(Some(&new)));
+        assert!(!game("Minecraft for Windows", None).preview && !game("extra-game", Some("<Identity")).preview);
+        let _ = std::fs::remove_dir_all(&folder);
+    }
 
     #[test]
     fn crashes_are_found_by_process() {

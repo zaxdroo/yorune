@@ -1,4 +1,7 @@
 /* Adding modules to the client. Needs COUNT: how many this file adds. */
+#ifndef MODULE_ROOM
+#define MODULE_ROOM 0xB0                                  /* a module and what stands before it: 0x10 bytes */
+#endif
 static void *g_table[COUNT][40], *g_ref_table[2];
 
 static void keep(void *self) { (void)self; }              /* the client never frees its modules while it runs */
@@ -51,9 +54,9 @@ static uint8_t *add_module(uint8_t *manager, int which, int category, const char
     uint8_t *base = dll_base();
     typedef void *(*new_fn)(uint64_t);
     new_fn make = CALL(new_fn, RVA_OPERATOR_NEW);
-    uint8_t *control = make(0xB0);
+    uint8_t *control = make(MODULE_ROOM);
     if (!control) return 0;
-    for (int i = 0; i < 0xB0; i++) ((volatile uint8_t *)control)[i] = 0;
+    for (int i = 0; i < MODULE_ROOM; i++) ((volatile uint8_t *)control)[i] = 0;
     void *volatile *ref = g_ref_table;
     ref[0] = ref[1] = (void *)keep;
     *(void **)control = g_ref_table;

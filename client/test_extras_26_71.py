@@ -335,7 +335,7 @@ def registering():
     check_that("every setting name and tip is short enough", w.settings and all(len(a) < 16 and len(b) < 16 for a, b in w.settings))
     for name in NAMES:
         table = w.u(w.mods[name])
-        inside = all(BASE <= w.u(table + 8 * i) < BASE + 0x498000 for i in range(40))
+        inside = all(BASE <= w.u(table + 8 * i) < BASE + 0x4F0000 for i in range(40))
         check_that(f"{name}: every function it answers exists", inside)
     for name in NAMES:                                                     # nothing around at all: must stay calm
         w.run(name), w.run(name, DRAW), w.run(name, ENABLE), w.run(name, DISABLE)
@@ -353,14 +353,14 @@ def bots():
     own = EXTRAS; EXTRAS = BASE + 0x468000       # how your own modules come before them is in test_own_26_71.py
     try: w = Play()
     finally: EXTRAS = own
-    both = ["XrayBot", "BaseFinder"]
+    both = ["XrayBot", "BaseFinder", "AimAssist"]
     check_that("they are added next to all the others", sorted(w.mods) == sorted(NAMES + both))
     keys = [n["key"] for n in w.nodes]
     check_that("none takes another module's place", len(set(keys)) == len(keys) and not set(w.dll.hashes) & set(keys))
     check_that("every setting name and tip is short enough", all(len(a) < 16 and len(b) < 16 for a, b in w.settings))
     for name in both:
         table = w.u(w.mods[name])
-        check_that(f"{name}: every function it answers exists", all(BASE <= w.u(table + 8 * i) < BASE + 0x498000 for i in range(40)))
+        check_that(f"{name}: every function it answers exists", all(BASE <= w.u(table + 8 * i) < BASE + 0x4F0000 for i in range(40)))
     for name in both: w.run(name, DISABLE)
     w.q(BASE + 0x3BA1D8, 0)
     for name in both: w.run(name), w.run(name, DRAW), w.run(name, 0x80), w.run(name, ENABLE), w.run(name, DISABLE)

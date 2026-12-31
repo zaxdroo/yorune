@@ -123,6 +123,48 @@ Close¦Cerrar¦Fechar¦Fermer¦Schließen¦Закрыть¦关闭¦閉じる
 Change¦Cambiar¦Trocar¦Changer¦Ändern¦Сменить¦更换¦変更
 Done¦Listo¦Pronto¦Terminé¦Fertig¦Готово¦完成¦完了
 Settings¦Ajustes¦Ajustes¦Réglages¦Optionen¦Настройки¦设置¦設定
+Seed¦Semilla¦Semente¦Graine¦Seed¦Сид¦种子¦シード
+Overworld¦Superficie¦Superfície¦Surface¦Oberwelt¦Верхний мир¦主世界¦地上
+Nether¦Nether¦Nether¦Nether¦Nether¦Незер¦下界¦ネザー
+End¦End¦End¦End¦Ende¦Энд¦末地¦エンド
+Village¦Aldea¦Vila¦Village¦Dorf¦Деревня¦村庄¦村
+Pillager Outpost¦Puesto saqueador¦Posto saqueador¦Avant-poste¦Plünderer-Außenposten¦Аванпост¦掠夺者前哨站¦略奪隊の前哨基地
+Desert Pyramid¦Pirámide del desierto¦Pirâmide do deserto¦Pyramide du désert¦Wüstenpyramide¦Пирамида¦沙漠神殿¦砂漠のピラミッド
+Jungle Temple¦Templo de la jungla¦Templo da selva¦Temple de la jungle¦Dschungeltempel¦Храм в джунглях¦丛林神庙¦ジャングルの寺院
+Witch Hut¦Cabaña de bruja¦Cabana de bruxa¦Cabane de sorcière¦Hexenhütte¦Хижина ведьмы¦女巫小屋¦ウィッチの小屋
+Igloo¦Iglú¦Iglu¦Igloo¦Iglu¦Иглу¦雪屋¦イグルー
+Ocean Monument¦Monumento oceánico¦Monumento oceânico¦Monument océanique¦Ozeanmonument¦Подводная крепость¦海底神殿¦海底神殿
+Woodland Mansion¦Mansión del bosque¦Mansão da floresta¦Manoir¦Waldanwesen¦Лесной особняк¦林地府邸¦森の洋館
+Shipwreck¦Naufragio¦Naufrágio¦Épave¦Schiffswrack¦Затонувший корабль¦沉船¦難破船
+Ocean Ruins¦Ruinas oceánicas¦Ruínas oceânicas¦Ruines océaniques¦Ozeanruinen¦Подводные руины¦海底废墟¦海底遺跡
+Buried Treasure¦Tesoro enterrado¦Tesouro enterrado¦Trésor enfoui¦Vergrabener Schatz¦Клад¦埋藏的宝藏¦埋もれた宝
+Ruined Portal¦Portal en ruinas¦Portal em ruínas¦Portail en ruine¦Portalruine¦Разрушенный портал¦废弃传送门¦荒廃したポータル
+Mineshaft¦Mina abandonada¦Mina abandonada¦Mine abandonnée¦Mine¦Шахта¦废弃矿井¦廃坑
+Stronghold¦Fortaleza¦Fortaleza¦Fort¦Festung¦Крепость¦要塞¦要塞
+Ancient City¦Ciudad antigua¦Cidade ancestral¦Cité antique¦Antike Stadt¦Древний город¦远古城市¦古代都市
+Trial Chambers¦Cámaras de desafío¦Câmaras de desafio¦Chambres des épreuves¦Prüfungskammern¦Залы испытаний¦试炼密室¦トライアルチャンバー
+Trail Ruins¦Ruinas del sendero¦Ruínas da trilha¦Ruines de sentier¦Pfadruinen¦Руины тропы¦古迹废墟¦旅路の遺跡
+Abandoned Camp¦Campamento abandonado¦Acampamento abandonado¦Camp abandonné¦Verlassenes Lager¦Покинутый лагерь¦废弃营地¦放棄されたキャンプ
+Nether Fortress¦Fortaleza del Nether¦Fortaleza do Nether¦Forteresse du Nether¦Netherfestung¦Крепость Незера¦下界要塞¦ネザー要塞
+Bastion Remnant¦Bastión en ruinas¦Bastião em ruínas¦Vestiges de bastion¦Bastionsruine¦Руины бастиона¦堡垒遗迹¦砦の遺跡
+End City¦Ciudad del End¦Cidade do End¦Cité de l'End¦Endsiedlung¦Город Края¦末地城¦エンドシティ
+Pick a structure on the left¦Elige una estructura a la izquierda¦Escolha uma estrutura à esquerda¦Choisis une structure à gauche¦Wähle links ein Bauwerk¦Выберите строение слева¦在左侧选择结构¦左で建造物を選択
+Looking...¦Buscando...¦Procurando...¦Recherche...¦Suche läuft...¦Поиск...¦正在寻找...¦探しています...
+Nothing near you¦Nada cerca de ti¦Nada perto de você¦Rien près de toi¦Nichts in der Nähe¦Рядом ничего нет¦附近没有¦近くにありません
+Join a world first¦Entra primero en un mundo¦Entre antes em um mundo¦Rejoins d'abord un monde¦Betritt zuerst eine Welt¦Сначала зайдите в мир¦请先进入世界¦先にワールドに入ってください
+This server keeps its seed secret¦Este servidor oculta su semilla¦Este servidor esconde a semente¦Ce serveur cache sa graine¦Dieser Server verrät den Seed nicht¦Сервер скрывает сид¦此服务器隐藏了种子¦このサーバーはシードを隠しています
+The bot is on its way¦El bot está en camino¦O bot está a caminho¦Le bot est en route¦Der Bot ist unterwegs¦Бот уже в пути¦机器人正在前往¦ボットが移動中です
+Stop¦Parar¦Parar¦Arrêter¦Stopp¦Стоп¦停止¦停止
+Click a place to go there¦Pulsa un lugar para ir allí¦Clique em um lugar para ir até lá¦Clique sur un lieu pour y aller¦Klicke einen Ort an, um hinzugehen¦Нажмите на место, чтобы пойти туда¦点击地点即可前往¦場所をクリックして移動
+Take me there¦Llévame allí¦Leve-me até lá¦Emmène-moi¦Bring mich hin¦Отведи меня¦带我去¦連れて行って
+Take loot¦Botín¦Pegar loot¦Butin¦Beute¦Лут¦拿战利品¦戦利品
+Empties the chests there into your bag¦Vacía los cofres en tu inventario¦Esvazia os baús no seu inventário¦Vide les coffres dans ton inventaire¦Leert die Truhen dort in dein Inventar¦Забирает всё из сундуков в инвентарь¦把那里的箱子搬进物品栏¦チェストの中身を持ち物に入れる
+In the Overworld¦En la superficie¦Na superfície¦À la surface¦In der Oberwelt¦В верхнем мире¦在主世界¦地上にあります
+In the Nether¦En el Nether¦No Nether¦Dans le Nether¦Im Nether¦В Незере¦在下界¦ネザーにあります
+In the End¦En el End¦No End¦Dans l'End¦Im Ende¦В Энде¦在末地¦エンドにあります
+Maybe: the ground there decides¦Quizás: depende del terreno¦Talvez: depende do terreno¦Peut-être : selon le terrain¦Vielleicht: je nach Gelände¦Возможно: зависит от местности¦可能存在：取决于地形¦地形によってはありません
+On the way! Close the menu to watch¦¡En camino! Cierra el menú para verlo¦A caminho! Feche o menu para ver¦En route ! Ferme le menu pour voir¦Unterwegs! Schließe das Menü zum Zusehen¦В пути! Закройте меню¦出发！关闭菜单即可观看¦出発！メニューを閉じてください
+Pick structures, then click a place¦Elige estructuras y pulsa un lugar¦Escolha estruturas e clique em um lugar¦Choisis des structures, puis un lieu¦Bauwerke wählen, dann einen Ort anklicken¦Выберите строения, затем место¦选择结构，然后点击地点¦建造物を選び、場所をクリック
 """
 
 # Used by the launcher (launcher/src/lang_table.rs)
@@ -139,6 +181,7 @@ Game {}  ·  opened {}¦Juego {}  ·  abierto {}¦Jogo {}  ·  aberto {}¦Jeu {}
 Show¦Mostrar¦Mostrar¦Afficher¦Zeigen¦Показать¦显示¦表示
 loaded¦cargado¦carregado¦chargé¦geladen¦загружено¦已加载¦読込済
 Getting ready¦Preparando¦Preparando¦Préparation¦Wird vorbereitet¦Подготовка¦准备中¦準備中
+{} is open, but this client isn't made for it¦{} está abierto, pero este cliente no es para él¦{} está aberto, mas este cliente não é para ele¦{} est ouvert, mais ce client n'est pas fait pour lui¦{} ist offen, aber dieser Client passt nicht dazu¦{}: игра открыта, но этот клиент не для неё¦{} 已打开，但此客户端不适用于它¦{}が起動中ですが、このクライアントは対応していません
 {} games open, Yorune in {}¦{} juegos abiertos, Yorune en {}¦{} jogos abertos, Yorune em {}¦{} jeux ouverts, Yorune dans {}¦{} Spiele offen, Yorune in {}¦Игр открыто: {}, с Yorune: {}¦已打开 {} 个游戏，{} 个已加载¦ゲーム{}個起動中、読込済{}個
 Yorune is running¦Yorune está activo¦Yorune está ativo¦Yorune est actif¦Yorune läuft¦Yorune работает¦Yorune 运行中¦Yorune 実行中
 {} is open¦{} está abierto¦{} está aberto¦{} est ouvert¦{} ist offen¦{} запущен¦{} 已打开¦{} は起動中
@@ -607,7 +650,7 @@ def main():
     menu, launcher = rows(MENU), rows(LAUNCHER)
     # a flat blob cannot hold pointer tables, so the menu's table is one run of zero-ended strings
     lines = ["/* Made by lang_26_71.py - edit that, not this. Each phrase: the eight languages, zero-ended. */",
-             "static const char g_tr_blob[] ="]
+             "static const char g_tr_blob[] __attribute__((section(\".seedw\"))) ="]
     lines += ["    " + " ".join(f'{quoted(f)} "\\0"' for f in row) for row in menu]
     lines += ["    ;", ""]
     (ROOT / "yorune_lang_26_71.h").write_text("\n".join(lines), encoding="utf-8")

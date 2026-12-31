@@ -42,6 +42,7 @@ public:
     std::vector<std::pair<uint32_t, uint32_t>> placesOf(uint32_t function) const;   // (table, slot) wherever it is listed
     uint32_t timesListed(uint32_t function) const;         // in how many table places it appears
     std::string nameOf(uint32_t rva) const;    // the function's name, or sub_<address>
+    std::vector<uint32_t> pointingAt(uint32_t rva) const;  // every "lea reg,[rva]" in the code
     std::vector<uint32_t> matches(const Pattern &p, size_t limit = 8) const;
     // the same for many patterns in one pass over the code
     std::vector<std::vector<uint32_t>> matchAll(const std::vector<Pattern> &patterns, size_t limit = 3) const;

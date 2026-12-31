@@ -97,6 +97,8 @@ if __name__ == "__main__":
     ex += "\n" + bots[bots.index("void bots_register("):]
     marks = list(re.finditer(r'add_module\(manager, \w+, (\d), "(\w+)", "([^"]*)"', ex))
     for m, nxt in zip(marks, marks[1:] + [None]): own(ex[m.start():nxt.start() if nxt else m.start() + 4000] + "#END#", "add_module", "#END#", m.group(2), int(m.group(1)), m.group(3))
+    found["Hitbox"]["settings"].append(dict(name="ServerSide", kind="bool", tip="Your own worlds: the server takes every hit of yours, and arrows land on the bigger boxes too", default=True))      # serverhit_26_71.h
+    found["Fly"]["settings"].append(dict(name="ServerSide", kind="bool", tip="Your own worlds: the server lets you fly and does not put you back", default=True))      # serverfly_26_71.h
     print(len(found), "modules,", sum(len(m["settings"]) for m in found.values()), "settings,", len(trouble), "with trouble")
     for t in trouble[:20]: print("  ", t)
     # two that build themselves in a way this cannot follow: their switches, by hand

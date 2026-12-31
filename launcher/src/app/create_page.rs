@@ -634,7 +634,7 @@ impl LauncherApp {
             ui.add(egui::TextEdit::singleline(&mut c.search).hint_text(t("Name, number, meaning or module...")).font(body(14.0)).margin(egui::Margin::symmetric(12, 7)).desired_width(270.0));
             ui.add_space(6.0);
             let name = self.cfg.selected_dll.as_deref().map(Path::new).and_then(Path::file_name).map_or(String::new(), |n| n.to_string_lossy().into_owned());
-            ui.add(Label::new(RichText::new(format!("{}   {}   {}", tf("{} values", &[&o.list.len()]), tf("Minecraft {}", &[&short_version(&o.game)]), name)).font(bold(13.0)).color(pal.ink_soft)).truncate());
+            ui.add(Label::new(RichText::new(format!("{}   {}   {}", tf("{} values", &[&o.list.len()]), tf("Minecraft {}", &[&win::Edition { preview: false, version: Some(o.game.clone()) }.short().unwrap_or_default()]), name)).font(bold(13.0)).color(pal.ink_soft)).truncate());
         });
         ui.add_space(6.0);
         // ---- what they belong to

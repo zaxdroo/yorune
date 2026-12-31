@@ -6,6 +6,7 @@
 pub mod build;
 pub mod find;
 pub mod image;
+pub mod known;
 pub mod make;
 pub mod port;
 pub mod token;

@@ -20,6 +20,9 @@ pub struct Port {
     pub sites: Vec<Site>,
     pub modules: Vec<Module>,
     pub version: VersionPlaces,
+    /// What the game stores under a key, and how many bytes one takes. Sizes that are easy to see in its code only.
+    #[serde(default)]
+    pub sizes: Vec<(u32, u32)>,
 }
 
 /// Where the client says which version of the game it is for.
@@ -53,6 +56,9 @@ pub struct Table {
     pub marks: Vec<u32>,
     /// code that points at the table
     pub clues: Vec<Clue>,
+    /// for each function: where it uses the object itself, as (instruction, offset)
+    #[serde(default)]
+    pub fields: Vec<Vec<(u32, u32)>>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -117,6 +123,12 @@ pub struct Want {
     pub modules: Vec<String>,
     /// Must be the same number of bytes of instructions here as before, because the client overwrites them.
     pub span: u32,
+    /// The client overwrites these with code of its own that uses the same registers: they have to be exactly the same.
+    #[serde(default)]
+    pub bytes: Packed,
+    /// It is the size of what the game stores under this key.
+    #[serde(default)]
+    pub size_of: Option<u32>,
 }
 
 /// Bytes of the client that hold a value.
@@ -180,6 +192,19 @@ pub fn has_clues(file: &[u8]) -> bool {
 }
 pub fn was_made(file: &[u8]) -> bool {
     file.ends_with(MADE)
+}
+pub fn made_by(file: &[u8]) -> Option<u32> {
+    let rest = file.strip_suffix(MADE)?;
+    Some(u32::from_le_bytes(rest.get(rest.len().checked_sub(4)?..)?.try_into().ok()?))
+}
+
+/// The client as the updater saves it: with a mark that says so, and which updater it was.
+pub fn made(client: &[u8], by: u32) -> Vec<u8> {
+    let mut out = client.to_vec();
+    out.extend_from_slice(&by.to_le_bytes());
+    out.extend_from_slice(MADE);
+    crate::build::set_checksum(&mut out);
+    out
 }
 
 /// The clue file travels at the end of the client, where Windows ignores it: data, its size, a mark.

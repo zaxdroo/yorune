@@ -61,6 +61,22 @@ std::vector<uint32_t> Finder::matches(const Pattern &p, size_t limit) const {
     return out;
 }
 
+std::vector<uint32_t> Finder::pointingAt(uint32_t rva) const {
+    std::vector<uint32_t> out;
+    for (const Section &s : img.sections) {
+        if (!s.code()) continue;
+        uint32_t avail = 0;
+        const uint8_t *code = img.at(s.rva, &avail);
+        for (uint32_t i = 0; code && i + 7 <= avail; i++) {
+            if (code[i + 1] != 0x8D || (code[i] != 0x48 && code[i] != 0x4C) || (code[i + 2] & 0xC7) != 0x05) continue;
+            int32_t rel;
+            std::memcpy(&rel, code + i + 3, 4);
+            if (s.rva + i + 7 + (uint32_t)rel == rva) out.push_back(s.rva + i);
+        }
+    }
+    return out;
+}
+
 std::vector<std::vector<uint32_t>> Finder::matchAll(const std::vector<Pattern> &patterns, size_t limit) const {
     std::vector<std::vector<uint32_t>> out(patterns.size());
     // which patterns can start with each pair of bytes

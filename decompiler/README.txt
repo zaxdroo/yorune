@@ -18,6 +18,9 @@ QUICK START
       .\yorune-decompile.exe all                decompile every function in the game (long, many GB-sized job)
       .\yorune-decompile.exe --help
 
+  Another version, such as Minecraft Preview (in PowerShell, on one line; give it its own output folder):
+      .\yorune-decompile.exe --game "C:\XboxGames\Minecraft Preview for Windows\Content\Minecraft.Windows.exe" --out output_preview
+
 WHAT COMES OUT (output\)
   important.txt          the local player and friends: classes, key functions, field offsets
   sdk.hpp                the same as C++ constants, with helpers: localPlayer(), stateVector(), aabb(),

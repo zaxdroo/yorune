@@ -1,7 +1,7 @@
 // Names and categories read from Yorune_26_71.dll (website_src/tools/dump_modules.py)
 window.MODULES = {
 Combat: {
-  Aimbot: "Aims at the nearest entity.", AntiCrystal: "Takes less damage from end crystals.", AutoClicker: "Clicks for you.",
+  AimAssist: "Helps you aim with a sword, softly.", Aimbot: "Aims at the nearest entity.", AntiCrystal: "Takes less damage from end crystals.", AutoClicker: "Clicks for you.",
   AutoMace: "Handles mace hits for you.", AutoWeapon: "Takes out your best weapon when you attack.", BowAimbot: "Aimbot, but for bows.",
   Criticals: "Lands hits while you fall, so they crit.", CrystalAura: "Places and pops end crystals.", FastThrow: "Throws items faster.",
   Hitbox: "Makes targets easier to hit.", Juke: "Sidesteps while you fight, so you're harder to hit.",
@@ -47,7 +47,7 @@ Player: {
 World: {
   BaseFinder: "Finds bases and tells you what is in them.", FastBreak: "Breaks blocks faster.", FastPlace: "Places blocks faster.", InstaBreak: "Breaks any block at once.", Nuker: "Breaks many blocks at once.",
   Scaffold: "Builds under your feet as you walk.", Surround: "Walls you in with the block you're holding.", Tower: "Builds straight up, fast.",
-  XrayBot: "Finds the ores you pick, digs to them and defends itself."
+  XrayBot: "Finds the ores you pick, digs to them, defends itself and puts them in a chest."
 },
 Misc: {
   AntiAFK: "Keeps you from being kicked for idling.", AntiImmobile: "Moves even when a server freezes you.", AutoDisconnect: "Leaves when your health gets low.",

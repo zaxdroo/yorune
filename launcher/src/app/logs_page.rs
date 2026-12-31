@@ -169,9 +169,18 @@ impl LauncherApp {
         add(self.about_screen.clone());
         add(format!("\n== LAUNCHER {} ==", self_update::version()));
         self.cfg.fields().into_iter().for_each(|(k, v)| add(format!("{k}: {v}")));
-        add(format!("\n== GAME ==\nInstalled: {}", self.mc_version.as_deref().unwrap_or("not found")));
+        add("\n== GAME ==".to_owned());
+        for g in &self.installed {
+            add(format!("Installed: {}", g.edition.label()));
+        }
+        if self.installed.is_empty() {
+            add("Installed: not found".to_owned());
+        }
         for g in &self.games {
             add(format!("Running: PID {}, for {}, client in it: {}", g.pid, win::span(g.age), g.loaded));
+        }
+        for o in &self.others {
+            add(format!("Also running, left alone: PID {}, {}", o.pid, o.label));
         }
         add("\n== CLIENTS ==".into());
         for b in &self.builds {

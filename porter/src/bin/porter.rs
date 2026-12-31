@@ -1,6 +1,7 @@
 //! For developers:
 //!   porter make <game.exe> <client.dll> <spec.json> <out.dll>    add the clue file to a client
 //!   porter find <game.exe> <client.dll> [out.dll]                show what is found in a game, and build for it
+//!   porter why <game.exe> <client.dll> <id ...>                  show what every clue of these values says
 //!   porter names <game.exe> <client.dll> <offsets.json> <out>    write down what it recognises in a game, for the decompiler
 use std::path::Path;
 use yorune_porter::{build, find, image::Image, make, port};
@@ -53,6 +54,7 @@ fn run() -> Result<(), String> {
             }
             let missing = found.values.iter().filter(|v| v.is_none()).count();
             println!("{} values, {missing} missing, {wrong} moved; {}/{} functions matched; {:.1}s", port.wants.len(), found.matched, port.shapes.len(), start.elapsed().as_secs_f32());
+            println!("the file says it is {:?}", found.file_version);
             match build::build(body, &port, &found, build::shown_version(&port.game).ok_or("version")?) {
                 Ok(b) => {
                     println!("client built; switched off: {}", if b.off.is_empty() { "nothing".into() } else { b.off.join(", ") });
@@ -64,6 +66,19 @@ fn run() -> Result<(), String> {
                     }
                 }
                 Err(build::Refused(list)) => println!("no client: {} core values missing", list.len()),
+            }
+            Ok(())
+        }
+        ["why", game, client, ref ids @ ..] => {
+            let raw = file(client)?;
+            let (image, port) = (Image::open(Path::new(game))?, port::detach(&raw).1.ok_or("this client has no clue file")?);
+            find::why(&image, &port, ids);
+            let found = find::find(&image, &port, &|_| {});
+            for w in port.wants.iter().filter(|w| ids.contains(&w.id.as_str())) {
+                if let Some((t, s)) = w.slot {
+                    println!("== {}", w.id);
+                    find::why_slot(&image, &port, &found, t, s);
+                }
             }
             Ok(())
         }

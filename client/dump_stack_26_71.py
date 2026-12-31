@@ -6,6 +6,7 @@ the game or the client, newest first. The list is a scan, so it can include stal
 """
 import datetime
 import mmap
+import os
 import struct
 import sys
 from pathlib import Path
@@ -68,11 +69,20 @@ class Dump:
         return thread, code, address, parameters, registers
 
 
+PREVIEW = [False]        # the dump is of Minecraft Preview
+
+
+def file_of(name):
+    if name.lower().startswith("minecraft"):
+        return Path(rf"C:\XboxGames\Minecraft {'Preview ' if PREVIEW[0] else ''}for Windows\Content") / name
+    here = Path(__file__).resolve().parent / name
+    return here if here.exists() else Path(os.environ.get("LOCALAPPDATA", "")) / "Yorune" / "Builds" / name
+
+
 def on_disk(found):
     """The 7 bytes before an address, from the game or DLL file itself."""
     name, offset = found
-    path = (Path(r"C:\XboxGames\Minecraft for Windows\Content") / name if name.lower().startswith("minecraft")
-            else Path(__file__).resolve().parent / name)
+    path = file_of(name)
     if path not in IMAGES:
         handle = open(path, "rb")
         data = IMAGES[path] = mmap.mmap(handle.fileno(), 0, access=mmap.ACCESS_READ)
@@ -91,8 +101,7 @@ IMAGES = {}
 
 def image(name):
     """(data, sections) of the game or DLL file, for their unwind tables."""
-    path = (Path(r"C:\XboxGames\Minecraft for Windows\Content") / name if name.lower().startswith("minecraft")
-            else Path(__file__).resolve().parent / name)
+    path = file_of(name)
     if path not in IMAGES:
         handle = open(path, "rb")
         IMAGES[path] = mmap.mmap(handle.fileno(), 0, access=mmap.ACCESS_READ)
@@ -189,6 +198,7 @@ def call_chain(dump):
 
 def report(path, frames=30):
     dump = Dump(path)
+    PREVIEW[0] = any("preview" in m[2].lower() for m in dump.modules)
     thread, code, address, parameters, registers = dump.crash()
     at = dump.where(address)
     print(f"{Path(path).name}  written {dump.when:%m-%d %H:%M:%S}")

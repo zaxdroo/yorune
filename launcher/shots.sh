@@ -6,7 +6,7 @@ S=$(mktemp -d); mkdir -p $S/data $S/out; X="$(cd "$(dirname "$0")" && pwd)/targe
 [ "$2" = news ] && export YORUNE_SHOTS_NEWS=1
 [ "$2" = update ] && export YORUNE_SHOTS_UPDATE=1
 if [ "$2" = logs ]; then      # shots.sh <out.png> logs <folder with logs.txt, YoruneStandIn.exe and a .dll> <folder to copy the logs to>
-  export YORUNE_SHOTS_LOGS=1; mkdir -p $S/data/Yorune; cp "$3/logs.txt" $S/data/Yorune/logs.txt; cp "$3/Yorune_26_71.dll" $S/
+  export YORUNE_SHOTS_LOGS=1; mkdir -p $S/data/Yorune; cp "$3/logs.txt" $S/data/Yorune/logs.txt; cp "$3"/Yorune_*.dll $S/
   # A stand-in game, started the way Windows does it so that its crash is written down, with the stand-in client beside the launcher.
   (sleep 3; LOCALAPPDATA="$(cygpath -w $S/data)" powershell -NoProfile -Command "Start-Process '$(cygpath -w "$3/YoruneStandIn.exe")'") &
 fi
