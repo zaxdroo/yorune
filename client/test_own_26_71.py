@@ -113,7 +113,7 @@ def scene(name):
         check_that("your module is added next to all the others", "HighJump" in w.mods and "XrayBot" in w.mods and "AutoTool" in w.mods)
         check_that("its settings too", ("Power", "How high") in w.settings and ("Ground", "On the ground") in w.settings)
         table = w.u(w.mods["HighJump"])
-        check_that("every function it answers exists", all(BASE <= w.u(table + 8 * i) < BASE + 0x560000 for i in range(40)))
+        check_that("every function it answers exists", all(BASE <= w.u(table + 8 * i) < BASE + 0x5A0000 for i in range(40)))
         check_that("the launcher is told that it is fine", w.status()[0].get("HighJump", [""])[0] == "ok")
         w.put_floats(w.mods["HighJump"] + 0x60, [0.6]); w.mu.mem_write(w.mods["HighJump"] + 0x68, b"\1")
         speed = w.u(w.lp + 0x248) + 28

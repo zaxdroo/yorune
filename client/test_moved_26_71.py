@@ -15,14 +15,14 @@ from test_extras_26_71 import BASE, DISABLE, ENABLE, OWNERS, Play, TICK, TYPES, 
 
 
 def plain_code(d, at):
-    """`mov byte ptr [rsp + 0x1xx], 0` has the bytes c6 84 24 xx 01 00 00 00, which read like 0x1xx2484c6, and `cmp byte ptr [rsp + 0x1xx], 0` has 80 bc 24 xx 01 00 00 00. Only those, and only where the code
+    """`mov byte ptr [rsp + 0x1xx], 0` has the bytes c6 84 24 xx 01 00 00 00, which read like 0x1xx2484c6, and `cmp byte ptr [rsp + 0x1xx], 0` has 80 bc 24 xx 01 00 00 00, with `dword` 83 bc 24. Only those, and only where the code
     before it leads exactly there. (The build scripts refuse real addresses as well, before the parts are put together.)"""
-    if d[at:at + 3] not in (b"\xc6\x84\x24", b"\x80\xbc\x24") or d[at + 7] != 0: return False
+    if d[at:at + 3] not in (b"\xc6\x84\x24", b"\x80\xbc\x24", b"\x83\xbc\x24") or d[at + 7] != 0: return False
     from capstone import CS_ARCH_X86, CS_MODE_64, Cs
     ends = 0
     for back in range(24, 72):
         for i in Cs(CS_ARCH_X86, CS_MODE_64).disasm(d[at - back:at + 8], 0):
-            if i.address == back: ends += i.mnemonic in ("mov", "cmp") and i.size == 8 and "byte ptr [rsp + " in i.op_str
+            if i.address == back: ends += i.mnemonic in ("mov", "cmp") and i.size == 8 and i.op_str.startswith(("byte ptr [rsp + ", "dword ptr [rsp + "))
     return ends >= 24
 
 
@@ -65,13 +65,51 @@ def aim():
     w.put_floats(turn, [0.0, 0.0]); w.slots[0] = w.item("minecraft:bow")[0]; w.run("AimAssist", TICK), w.run("AimAssist", 0x80)
     check_that("not with a bow", f(turn, 2)[1] == 0)
     w.run("AimAssist", DISABLE)
-    w = world(); w.run("XrayBot", 0x78), w.run("XrayBot", 0x80); check_that("XrayBot's card before its first tick", True)
-    w = world(); before = w.u(w.gm)
-    from unicorn import UC_HOOK_CODE
-    for at, imported, answer in ((fix.GAME + 0x9600, 0x339FD8, fix.GAME), (fix.GAME + 0x9610, 0x339FE0, 0)):       # GetModuleHandleW and GetProcAddress: no files here
-        w.stubs[at] = lambda answer=answer: answer; w.mu.hook_add(UC_HOOK_CODE, w.on_code, begin=at, end=at); w.q(BASE + imported, at)
+    w = world(); no_files(w); w.run("XrayBot", 0x78), w.run("XrayBot", 0x80); check_that("XrayBot's card before its first tick", True)
+    w = world(); before = w.u(w.gm); no_files(w)
     for slot in (0x40, 0x78, 0x80, 0xE8): w.run("XrayBot", slot)
     check_that("switched off, it runs through and leaves your clicks alone", w.u(w.gm) == before)
+
+
+def no_body(w):
+    from unicorn import UC_HOOK_CODE
+    lp, at = w.u(BASE + 0x3BA1D8), fix.GAME + 0x9660                        # the player says it has no body
+    if lp: w.stubs[at] = lambda: 0; w.mu.hook_add(UC_HOOK_CODE, w.on_code, begin=at, end=at); w.q(w.u(lp) + 0x358, at)
+
+
+def no_files(w):
+    """GetModuleHandleW and GetProcAddress: there are no files here."""
+    from unicorn import UC_HOOK_CODE
+    no_body(w)
+    for at, imported, answer in ((fix.GAME + 0x9600, 0x339FD8, fix.GAME), (fix.GAME + 0x9610, 0x339FE0, 0)):       # GetModuleHandleW and GetProcAddress: no files here
+        w.stubs[at] = lambda answer=answer: answer; w.mu.hook_add(UC_HOOK_CODE, w.on_code, begin=at, end=at); w.q(BASE + imported, at)
+
+
+def locker():
+    print("The Locker, the real client file at another address")
+    w = world(); no_files(w); mouse = []; game, table = w.alloc(0x400), w.alloc(0x800); w.q(game, table); w.q(BASE + 0x3BA1C8, game); w.mu.mem_write(game + 0x200, b"\1")       # MinecraftGame: it takes the mouse, and lets it go
+    from unicorn import UC_HOOK_CODE
+    for at, slot, what in ((fix.GAME + 0x9620, 0x438, "taken"), (fix.GAME + 0x9630, 0x440, "free")):
+        w.stubs[at] = lambda what=what: (mouse.append(what), 0)[1]; w.mu.hook_add(UC_HOOK_CODE, w.on_code, begin=at, end=at); w.q(table + slot, at)
+    # the player's own function for its body, and a body without bones
+    body = w.alloc(0x400); ring, mine = w.alloc(0x40), w.alloc(0x40); asked = []; lp_ = w.u(BASE + 0x3BA1D8); w.q(body, mine); w.q(body + 0xC0, lp_); w.q(body + 0x330, ring); w.q(ring, ring)
+    for at, where, answer in ((fix.GAME + 0x9640, w.u(lp_) + 0x358, lambda: (asked.append(1), body)[1]), (fix.GAME + 0x9650, mine + 8, lambda: body)):
+        w.stubs[at] = answer; w.mu.hook_add(UC_HOOK_CODE, w.on_code, begin=at, end=at); w.q(where, at)
+    key = BASE + 0x3BA338 + 71; ask = lambda: w.call(BASE + 0x4F0028) & 0xFF
+    at = fix.GAME + 0x9670; w.stubs[at] = lambda: (mouse.append("by itself"), 0)[1]; w.mu.hook_add(UC_HOOK_CODE, w.on_code, begin=at, end=at); w.q(BASE + 0x3BAAC8, at)
+    # the client's own hook on "the game takes the mouse", from its question on: what comes before needs the storage of a thread
+    start = w.alloc(64); w.mu.mem_write(start, bytes.fromhex("55564883ec28488d6c24204889ce48b8") + struct.pack("<Q", BASE + 0xAF648) + b"\xff\xe0")
+    grabs = lambda: (w.call(start, game), mouse.count("by itself"))[1]
+    w.run("XrayBot", 0x40), w.run("XrayBot", 0x80), w.run("XrayBot", 0x78); check_that("the wheel is shut", ask() == 0)
+    check_that("with the wheel shut the game may take the mouse", grabs() == 1)
+    check_that("both ways your body is drawn are hooked", 0xA4D570 in w.hooked and 0x6242A20 in w.hooked)
+    check_that("the player is asked for its body", len(asked) > 0)
+    w.mu.mem_write(key, b"\1"); w.run("XrayBot", 0x80), w.run("XrayBot", 0x78); check_that("the key opens it, and it is drawn", ask() == 1)
+    notch = lambda: w.call(BASE + 0x4F0030, 0) & 0xFF; check_that("a notch of the scroll wheel is for the emotes", notch() == 1); w.run("XrayBot", 0x80), w.run("XrayBot", 0x78)
+    check_that("with the wheel open it may not", grabs() == 1)
+    w.mu.mem_write(key, b"\0"); w.run("XrayBot", 0x80), w.run("XrayBot", 0x78); w.mu.mem_write(key, b"\1"); w.run("XrayBot", 0x80), w.run("XrayBot", 0x78); check_that("a tap leaves it open, the second one shuts it, and a notch is the game's again", ask() == 0 and notch() == 0)
+    check_that("the cursor was let go through the game's own function, and given back at the end", mouse.count("free") >= 1 and mouse[-1] == "taken")
+
 
 
 def lag():
@@ -102,7 +140,7 @@ def build():
     print("The Build page's part, the real client file at another address")
     from unicorn import UC_HOOK_CODE
     from unicorn.x86_const import UC_X86_REG_RAX, UC_X86_REG_RCX
-    w = world(); w.most = 60_000_000; w.slots += [None] * 27; big = 0x30000000; w.mu.mem_map(big, 0x800000); w.mapped.append((big, 0x800000)); left = [big]
+    w = world(); no_body(w); w.most = 60_000_000; w.slots += [None] * 27; big = 0x30000000; w.mu.mem_map(big, 0x800000); w.mapped.append((big, 0x800000)); left = [big]
     def new():                                                              # the plan needs more memory than there is here
         n = w.reg(UC_X86_REG_RCX); at = left[0] if n > 0x10000 else w.alloc(n)
         if n > 0x10000: left[0] += (n + 31) & ~15
@@ -177,6 +215,8 @@ if __name__ == "__main__":
     if not FILE:
         try: build()
         except Exception as error: check_that(f"the Build page's part ran to the end ({type(error).__name__}: {error})", False)
+        try: locker()
+        except Exception as error: check_that(f"the Locker ran to the end ({type(error).__name__}: {error})", False)
         try: lag()
         except Exception as error: check_that(f"LagSwitch ran to the end ({type(error).__name__}: {error})", False)
         try: turning()

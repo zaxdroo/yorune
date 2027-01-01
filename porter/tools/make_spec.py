@@ -89,9 +89,9 @@ DIRECT = {0xBC4A90: ("alloc", "the game's memory allocator"), 0xBC4AD0: ("free",
           0x3279210: ("item_name", "the name of an item"), 0x32789F0: ("save_enchants", "saving an item's enchantments"),
           0x325FAF0: ("max_stack", "the biggest stack of an item"), 0x357F860: ("drop_slot", "throwing a stack out of the inventory"),
           0x32D6A70: ("hit_check", "how the server judges a hit"), 0x5131A70: ("shot_tick", "one step of an arrow's flight"), 0x53B36B0: ("shot_owner", "who shot an arrow"),
-          0xC9C96C0: ("move_check", "how the server judges where a player is"), 0x2091870: ("send_bag", "the server sending all of a player's bag"), 0x20FEBF0: ("open_bag", "what the inventory key does"), 0x5F96160: ("block_look", "what a block looks like"), 0x2B96420: ("send_bytes", "sending the bytes of a packet"), 0x3A9F070: ("use_item", "using what is held, as the mouse button does"),
+          0xA4D570: ("bones", "the bones of a body, right before it is drawn"), 0x6242A20: ("place_bones", "where everybody's bones are, right before they are drawn"), 0x5C13550: ("skin_drop", "letting go of a skin's picture"), 0x5C10440: ("skin_make", "making a skin ready to be drawn"), 0x5C13920: ("skin_wear", "putting a skin on a player"), 0x5C132C0: ("look_tell", "telling a player when a look is ready"), 0x104E490: ("name_copy", "copying a name"), 0x3FEC5F0: ("light", "how light it is somewhere"), 0xC9C96C0: ("move_check", "how the server judges where a player is"), 0x2091870: ("send_bag", "the server sending all of a player's bag"), 0x20FEBF0: ("open_bag", "what the inventory key does"), 0x5F96160: ("block_look", "what a block looks like"), 0x2B96420: ("send_bytes", "sending the bytes of a packet"), 0x3A9F070: ("use_item", "using what is held, as the mouse button does"),
           0x1675820: ("chest_slot", "what is in a place of an open chest's screen"), 0x169BC20: ("chest_place", "a shift-click in an open chest's screen")}
-LEFT_OUT = {"send_bag", "hit_check", "shot_tick", "shot_owner", "move_check", "use_item", "chest_slot", "chest_place", "send_bytes", "open_bag", "block_look"}          # a zero instead: then the client does without
+LEFT_OUT = {"bones", "place_bones", "skin_drop", "skin_make", "skin_wear", "light", "send_bag", "hit_check", "shot_tick", "shot_owner", "move_check", "use_item", "chest_slot", "chest_place", "send_bytes", "open_bag", "block_look"}          # a zero instead: then the client does without
 code_ranges = [(n, *dll.secs[n]) for n in (".text", ".hbext", ".cgui")]
 for rva, (id, name) in DIRECT.items():
     want(f"game.{id}", name, "Address", rva)
@@ -188,10 +188,10 @@ C_VALUES = {   # name in the C code -> (class, kind)
     "OFF_TICKS": ("Actor", "f"), "OFF_HURT": ("Actor", "f"), "OFF_BOX": ("Actor", "f"), "OFF_ROTATION": ("Actor", "f"),
     "OFF_CI_CURSOR_POS": ("ClientInstance", "f"), "OFF_CI_GUI_DATA": ("ClientInstance", "f"), "OFF_MG_CHAT_FILTER": ("MinecraftGame", "f"),
     "OFF_MG_TEXTURES": ("MinecraftGame", "f"), "OFF_CI_MINECRAFT": ("ClientInstance", "f"), "OFF_LRP_ORIGIN": ("LevelRendererPlayer", "f"), "OFF_CI_SENDER": ("ClientInstance", "f"), "OFF_CI_GUI": ("ClientInstance", "f"),
-    "VT_SWING": ("LocalPlayer", "v"), "VT_SPRINT": ("LocalPlayer", "v"), "VT_ARMOR": ("LocalPlayer", "v"),
+    "VT_CI_OPTIONS": ("ClientInstance", "v"), "VT_CI_NUMBER": ("ClientInstance", "v"), "VT_LOCAL_PLAYER": ("ClientInstance", "v"), "VT_BODY": ("LocalPlayer", "v"), "VT_VIEW_GET": ("Options", "v"), "VT_VIEW_SET": ("Options", "v"), "VT_LEVEL_TIME": ("Level", "v"), "VT_SWING": ("LocalPlayer", "v"), "VT_SPRINT": ("LocalPlayer", "v"), "VT_ARMOR": ("LocalPlayer", "v"),
     "VT_ATTACK": ("GameMode", "v"), "VT_USE_ITEM": ("GameMode", "v"), "VT_BUILD": ("GameMode", "v"), "VT_RELEASE": ("GameMode", "v"), "VT_GM_TICK": ("GameMode", "v"),
     "MOVE_INPUT_SIZE": ("MoveInput", "f"), "VT_LEVEL_IS_CLIENT": ("Level", "v"), "AB_FLYING_KIND": ("LayeredAbilities", "f"), "AB_FLYING": ("LayeredAbilities", "f"), "AB_MAY_FLY_KIND": ("LayeredAbilities", "f"), "AB_MAY_FLY": ("LayeredAbilities", "f"), "AB_INSTANT_KIND": ("LayeredAbilities", "f"), "AB_INSTANT": ("LayeredAbilities", "f"), "AB_SPEED_KIND": ("LayeredAbilities", "f"), "AB_SPEED": ("LayeredAbilities", "f"), "OFF_PLAYER_CREATIVE": ("Player", "f"), "OFF_PLAYER_SKIN": ("Player", "f"), "OFF_PLAYER_NAME": ("Player", "f"), "OFF_DIGGING": ("Player", "f"), "VT_DIG_START": ("GameMode", "v"), "VT_DIG_GO": ("GameMode", "v"), "VT_DIG_STOP": ("GameMode", "v"), "VT_ITEM_DAMAGE": ("Item", "v"), "OFF_MC_REGISTRY": ("Minecraft", "f"), "OFF_LEVEL_HIT": ("Level", "f")}
-ROOMY = {"VT_BLOCK_BOX", "OFF_BLOCKS_LIST", "VT_BUILD_STOP", "VT_ATTACK", "VT_GM_TICK", "VT_BUILD", "VT_DIG_START", "VT_DIG_GO", "VT_DIG_STOP"}               # stored in four bytes although small
+ROOMY = {"VT_BLOCK_BOX", "OFF_BLOCKS_LIST", "VT_BUILD_STOP", "VT_ATTACK", "VT_GM_TICK", "VT_BUILD", "VT_DIG_START", "VT_DIG_GO", "VT_DIG_STOP", "VT_LOCAL_PLAYER"}               # stored in four bytes although small
 def compile_blob(source, script, names=False):
     """names: remember where the functions are. Only for the real code: in a changed one they are elsewhere."""
     with tempfile.TemporaryDirectory() as t:
@@ -347,6 +347,11 @@ assert not any(unused in t for t in dll.calls.values()) and struct.pack("<Q", un
 wants["sig.116"].update(core=False, modules=set())
 for id in LEFT_OUT: wants[f"game.{id}"].update(core=False, modules=set())        # Hitbox and Fly themselves go on without their server side
 wants["game.hit_check"]["needs"] = wants["game.move_check"]["needs"] = "Level.v.9e8"; wants["game.shot_tick"]["needs"] = "game.shot_owner"; wants["game.shot_owner"]["needs"] = "Level.v.9e8"; wants["Level.v.9e8"].update(core=False, modules=set())
+# the Locker is left out as a whole when one of these is missing; without the light everything is bright
+wants["game.bones"]["needs"] = "Options.v.3b0"; wants["Options.v.3b0"]["needs"] = "Options.v.3a8"; wants["Options.v.3a8"]["needs"] = "ClientInstance.v.4a8"; wants["game.light"]["needs"] = "Level.v.410"; wants["game.place_bones"]["needs"] = "LocalPlayer.v.358"
+for id in ("Options.v.3b0", "Options.v.3a8", "ClientInstance.v.4a8", "LocalPlayer.v.358"):
+    assert where[id] and min(where[id]) >= check.BASE + 0x4F0000, id          # nobody else uses them
+    wants[id].update(core=False, modules=set())
 wants["game.send_bytes"]["modules"] = {"Blink"}              # LagSwitch is not there at all then
 wants["MoveInput.f.60"].update(core=False, modules={"Fly"})
 wants["WorldGenerator.v.188"].update(core=False, modules={"chat command 180252900"})      # .locate

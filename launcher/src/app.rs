@@ -27,11 +27,13 @@ use std::time::{Duration, Instant};
 pub mod window;
 mod create_page;
 mod modules_page;
+mod locker_page;
 mod logs_page;
 mod news_page;
 mod settings_page;
 mod sidebar;
 mod skins_page;
+use locker_page::LockerPage;
 use skins_page::SkinsPage;
 use logs_page::LogsPage;
 use modules_page::ModulesPage;
@@ -47,6 +49,8 @@ enum Tab {
     Modules,
     /// your character, and skins
     Skins,
+    /// emotes, and things to wear
+    Locker,
     /// your own modules, and the offsets
     Create,
     Builds,
@@ -455,6 +459,7 @@ pub struct LauncherApp {
     news: NewsDesk,
     character: Character,
     skins: SkinsPage,
+    locker: LockerPage,
     live: Live,
     create: CreatePage,
     settings: SettingsPage,
@@ -515,7 +520,7 @@ impl LauncherApp {
         ));
 
         let full = app_cfg.start_full || app_cfg.keep_size && app_cfg.was_full;
-        let first = match app_cfg.start_page { 1 => Tab::Modules, 2 => Tab::News, 3 => match app_cfg.last_page { 1 => Tab::Modules, 2 => Tab::Create, 3 => Tab::Builds, 4 => Tab::Theme, 5 => Tab::Logs, 6 => Tab::Settings, 7 => Tab::Skins, _ => Tab::Launch }, _ => Tab::Launch };
+        let first = match app_cfg.start_page { 1 => Tab::Modules, 2 => Tab::News, 3 => match app_cfg.last_page { 1 => Tab::Modules, 2 => Tab::Create, 3 => Tab::Builds, 4 => Tab::Theme, 5 => Tab::Logs, 6 => Tab::Settings, 7 => Tab::Skins, 8 => Tab::Locker, _ => Tab::Launch }, _ => Tab::Launch };
         let mut app = Self {
             art: Art::load(&cc.egui_ctx, pal.accent_rgb),
             mascot: MascotAnim::new(),
@@ -558,6 +563,7 @@ impl LauncherApp {
             news: NewsDesk::new(),
             character: Character::new(),
             skins: SkinsPage::new(),
+            locker: LockerPage::new(),
             live: Live::new({ let c = cc.egui_ctx.clone(); move || c.request_repaint() }),
             create: CreatePage::new(),
             settings: SettingsPage::new(),
@@ -1160,7 +1166,7 @@ impl eframe::App for LauncherApp {
         if let Some(m) = self.modules_page.modules.as_mut().filter(|m| m.waiting()) {
             m.write();
         }
-        self.cfg.last_page = match self.tab { Tab::Modules => 1, Tab::Create => 2, Tab::Builds => 3, Tab::Theme => 4, Tab::Logs => 5, Tab::Settings => 6, Tab::Skins => 7, _ => 0 };
+        self.cfg.last_page = match self.tab { Tab::Modules => 1, Tab::Create => 2, Tab::Builds => 3, Tab::Theme => 4, Tab::Logs => 5, Tab::Settings => 6, Tab::Skins => 7, Tab::Locker => 8, _ => 0 };
         self.cfg.was_full = self.window.full;
         self.cfg.save();
         self.log_settings(true);
@@ -1271,6 +1277,7 @@ impl eframe::App for LauncherApp {
             match self.tab {
                 Tab::Modules => self.render_modules_tab(&mut page, &pal),
                 Tab::Skins => self.render_skins_tab(&mut page, &pal),
+                Tab::Locker => self.render_locker_tab(&mut page, &pal),
                 Tab::Create => self.render_create_tab(&mut page, &pal),
                 Tab::Builds => self.render_builds_tab(&mut page, &pal),
                 Tab::Theme => self.render_theme_tab(&mut page, &pal),
@@ -1307,6 +1314,7 @@ impl LauncherApp {
             (Tab::Launch, "Play"),
             (Tab::Modules, "Modules"),
             (Tab::Skins, "Skins"),
+            (Tab::Locker, "Locker"),
             (Tab::Create, "Create"),
             (Tab::Builds, "Builds"),
             (Tab::Theme, "Menu style"),
@@ -3207,6 +3215,23 @@ impl LauncherApp {
         }
         if std::env::var_os("YORUNE_SHOTS_NEWS").is_some() {
             return self.news_shots(ctx, frame, EACH);
+        }
+        if std::env::var_os("YORUNE_SHOTS_LOCKER").is_some() {
+            let all = [(0, 0), (1, 0), (2, 0), (7, 0), (3, 0), (4, 0), (8, 0), (9, 0), (6, 0), (5, 0), (10, 0), (0, 37)];
+            if step >= all.len() {
+                std::process::exit(0);
+            }
+            self.cfg.welcomed = true;
+            self.cfg.check_updates = false;
+            if frame % EACH == 0 {
+                self.open_tab(Tab::Locker);
+                self.cfg.launcher_theme = if step == 9 { 6 } else { 0 };
+                self.cfg.language = if step == 10 { 4 } else { 0 };
+                self.cfg.layout = (step == 11) as u8;
+                lang::set(self.cfg.language);
+            }
+            self.locker.show_for_pictures(all[step].0, all[step].1);
+            return self.shoot(ctx, frame, EACH, small);
         }
         if std::env::var_os("YORUNE_SHOTS_PAGES").is_some() {
             if step >= 20 {

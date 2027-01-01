@@ -57,6 +57,8 @@
 #define RVA_SHOULD_RCLICK       0x3A766Bu
 #define RVA_RESET_START_POS     0x3A25E9u
 #define RVA_MODMGR_INIT         0x3D8CA0u
+#define RVA_EMOTE_WHEEL         0x4F0028u   /* yorune_bots: is it open? */
+#define RVA_EMOTE_SCROLL        0x4F0030u   /* (up) -> was it for the emotes? */
 #define RVA_CLICKGUI_INIT       0x3D8D50u
 #define RVA_TIMES_RENDERED      0x3D8E28u
 #define RVA_CLICKGUI_MOD1       0x3D8E50u
@@ -70,6 +72,11 @@
 #define RVA_IAT_SLEEP           0x33A0A8u
 #define RVA_GAMEDATA_INIT       0x09E7C0u
 #define RVA_MINECRAFT_GAME      0x3BA1C8u
+#define RVA_IS_LOADING          0x037EA0u   /* the client's own: does the game say that a world is loading? */
+#define VT_LOCAL_PLAYER         0x68u       /* ClientInstance: you, or nothing */
+#define OFF_TICKS               0x1C0u      /* Actor: counts up while the world goes on */
+/* A game number that must have room to grow: always stored in four bytes, so the updater can change it. */
+#define ROOMY(n) ({ uint32_t v_; __asm__("movl %1, %0" : "=r"(v_) : "i"(n)); v_; })
 #define OFF_MG_CHAT_FILTER      0x1C8u   /* what the NoFilter module writes to */
 
 /* 26.71 ClientInstance / GuiData offsets */
@@ -4481,6 +4488,27 @@ uint8_t cgui_wait_for_game(void *module) {
         nap(100);
         init(module);                               /* follow the game if it swaps an object */
     }
+
+    /* Not in the middle of loading a world. The client used to ask the game alone, without end; but on
+     * some servers the game says "loading" for as long as you play there, and the client never started.
+     * You are there and the world goes on: that is no loading. Otherwise give up after 110 seconds
+     * (the launcher waits 130) and carry on. */
+    typedef uint8_t (*loading_fn)(void *);
+    typedef uint8_t *(*player_fn)(void *);
+    uint8_t *who = 0;
+    int ticks = 0, goes_on = 0;
+    for (int i = 0; i < 440 && goes_on < 3; i++) {
+        uint8_t *mg = *(uint8_t **)(base + RVA_MINECRAFT_GAME), *ci = *(uint8_t **)(base + RVA_CLIENT_INSTANCE);
+        if (!mg || !((loading_fn)(base + RVA_IS_LOADING))(mg)) break;
+        if (ci && i >= 4) {                         /* most are done by now */
+            uint8_t *you = (*(player_fn *)(*(uint8_t **)ci + ROOMY(VT_LOCAL_PLAYER)))(ci);
+            int now = you ? *(int *)(you + OFF_TICKS) : 0;
+            goes_on = you && you == who && now != ticks ? goes_on + 1 : 0;
+            who = you; ticks = now;
+        }
+        nap(250);
+        init(module);
+    }
     return 1;
 }
 
@@ -4489,6 +4517,7 @@ uint8_t cgui_wait_for_game(void *module) {
 uint8_t cgui_should_block_mouse(int button) {
     uint8_t *base = get_dll_base();
     if (*(uint8_t *)(base + RVA_CLICKGUI_INIT) == 1u && clickgui_is_open(base)) return 1;
+    if (button && ((int (*)(void))(base + RVA_EMOTE_WHEEL))()) return 1;
     if (g_title_seen_ms != 0 && (get_now_ms(base) - g_title_seen_ms) < 250) {
         if (g_tm_open) return 1;
         if (button != 4 && button != 0 && g_tm_w > 1.0f && hit(g_tm_x, g_tm_y, g_tm_x + g_tm_w, g_tm_y + g_tm_h)) return 1;
@@ -4524,6 +4553,7 @@ void cgui_on_wheel_scroll(uint8_t direction) {
         g_ui.wheel_delta += direction ? -1 : 1;
         return;
     }
+    if (!clickgui_is_open(base) && ((int (*)(int))(base + RVA_EMOTE_SCROLL))(direction)) return;
     if (g_cfg.ui_style == UI_STYLE_SIDEBAR && clickgui_is_open(base)) {
         g_ui.wheel_delta += direction ? -1 : 1;
         return;

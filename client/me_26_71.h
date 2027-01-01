@@ -10,7 +10,9 @@
 #define SKIN_BYTES    0xA8
 
 static uint32_t me_sum(const uint8_t *p, uint64_t n) { uint32_t v = 2166136261u; for (uint64_t i = 0; i < n; i++) v = (v ^ p[i]) * 16777619u; return v; }
+static uint8_t g_me_other;                                     /* the Locker put another skin on: what is there now is not yours */
 static void me_write(uint8_t *lp) {
+    if (g_me_other) return;
     static uint32_t told;
     static int ticks, tries;
     if (ticks++ % 60 != 20 || tries > 20) return;

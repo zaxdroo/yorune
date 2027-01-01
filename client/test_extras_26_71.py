@@ -343,7 +343,7 @@ def registering():
     check_that("every setting name and tip is short enough", w.settings and all(len(a) < 16 and len(b) < 16 for a, b in w.settings))
     for name in NAMES:
         table = w.u(w.mods[name])
-        inside = all(BASE <= w.u(table + 8 * i) < BASE + 0x560000 for i in range(40))
+        inside = all(BASE <= w.u(table + 8 * i) < BASE + 0x5A0000 for i in range(40))
         check_that(f"{name}: every function it answers exists", inside)
     for name in NAMES:                                                     # nothing around at all: must stay calm
         w.run(name), w.run(name, DRAW), w.run(name, ENABLE), w.run(name, DISABLE)
@@ -368,7 +368,7 @@ def bots():
     check_that("every setting name and tip is short enough", all(len(a) < 16 and len(b) < 16 for a, b in w.settings))
     for name in both:
         table = w.u(w.mods[name])
-        check_that(f"{name}: every function it answers exists", all(BASE <= w.u(table + 8 * i) < BASE + 0x560000 for i in range(40)))
+        check_that(f"{name}: every function it answers exists", all(BASE <= w.u(table + 8 * i) < BASE + 0x5A0000 for i in range(40)))
     for name in both: w.run(name, DISABLE)
     w.q(BASE + 0x3BA1D8, 0)
     for name in both: w.run(name), w.run(name, DRAW), w.run(name, 0x80), w.run(name, ENABLE), w.run(name, DISABLE)

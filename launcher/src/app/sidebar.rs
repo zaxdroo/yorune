@@ -4,10 +4,11 @@ use super::*;
 pub(super) const SIDE_W: f32 = 212.0;
 const ROW_H: f32 = 37.0;
 
-const TABS: [(Tab, &str); 10] = [
+const TABS: [(Tab, &str); 11] = [
     (Tab::Launch, "Play"),
     (Tab::Modules, "Modules"),
     (Tab::Skins, "Skins"),
+    (Tab::Locker, "Locker"),
     (Tab::Create, "Create"),
     (Tab::Builds, "Builds"),
     (Tab::Theme, "Menu style"),
@@ -101,6 +102,7 @@ impl LauncherApp {
             Tab::Launch => Some("play"),
             Tab::Skins if self.character.shown("").is_none() && self.character.owned.is_empty() => None,
             Tab::Skins => Some("paint"),
+            Tab::Locker => Some("play"),
             Tab::Modules => Some("play"),
             Tab::Builds => Some("box"),
             Tab::Theme => Some("paint"),

@@ -61,12 +61,45 @@ int main(void) {
     return 0;
 }
 '''
+# the client's start: the game's objects come late, and some servers let the game say "loading" for as long as you play there
+START = r'''
+#define TEST_BASE g_base
+#include "clickgui_sidebar_26_71.c"
+void *bots_build(int what, const void *more) { (void)what; (void)more; return 0; }
+int printf(const char *, ...); int atoi(const char *); __declspec(dllimport) void *__stdcall VirtualAlloc(void *, unsigned long long, unsigned long, unsigned long);
+__asm__(".globl dll_client_instance, dll_watermark_done, dll_watermark_resume, dll_set_ctx\n"
+        ".globl dll_orig_render_screen, dll_nineslice_hook, dll_popups_done, dll_popups_resume\n"
+        "dll_client_instance:\ndll_watermark_done:\ndll_watermark_resume:\ndll_set_ctx:\n"
+        "dll_orig_render_screen:\ndll_nineslice_hook:\ndll_popups_done:\ndll_popups_resume:\n .quad 0\n");
+static void stub(uint8_t *at, void *to) { at[0] = 0x48; at[1] = 0xB8; *(void **)(at + 2) = to; at[10] = 0xFF; at[11] = 0xE0; }
+static int ms, there, loaded, comes, goes, asked; static uint8_t mg[0x2000], ci[0x1000], gd[0x200], you[0x400]; static void *civt[512];
+static void nap(uint32_t n) { ms += (int)n; if (ms >= comes && ms < goes) *(int *)(you + OFF_TICKS) = (ms - comes) / 50; }
+static uint8_t init(void *m) { (void)m; int is = ms >= there; *(void **)(g_base + RVA_MINECRAFT_GAME) = is ? mg : 0; *(void **)(g_base + RVA_CLIENT_INSTANCE) = is ? ci : 0; return (uint8_t)is; }
+static uint8_t loading(void *m) { if (m != mg) printf("WRONG GAME "); return ms < loaded; }
+static uint8_t *player(void *c) { if (c != ci) printf("WRONG CLIENT "); asked++; return ms >= comes ? you : 0; }
+int main(int n, char **a) {      /* when: the game is there, it stops saying "loading", you are in the world, the world stands still */
+    there = atoi(a[1]); loaded = atoi(a[2]); comes = atoi(a[3]); goes = atoi(a[4]);
+    g_base = VirtualAlloc(0, 0x600000, 0x3000, 0x40); *(void **)(g_base + RVA_IAT_SLEEP) = nap; stub(g_base + RVA_GAMEDATA_INIT, init); stub(g_base + RVA_IS_LOADING, loading);
+    *(void **)ci = civt; civt[VT_LOCAL_PLAYER / 8] = player; *(void **)(mg + OFF_MG_CHAT_FILTER) = mg; *(void **)(ci + OFF_CI_GUI_DATA) = gd; *(float *)(gd + OFF_GD_WIN_SIZE) = 400;
+    int ok = cgui_wait_for_game(0); printf("%d %d %d\n", ok, ms, asked); return 0;
+}
+'''
 failed = []
 def check(what, ok, detail=""):
     print("  ok  " if ok else "  FAIL", what, "" if ok else detail)
     if not ok: failed.append(what)
 
 with tempfile.TemporaryDirectory() as tmp:
+    c = Path(tmp) / "s.c"; exe = Path(tmp) / "s.exe"; c.write_text(START.replace('"clickgui_sidebar_26_71.c"', f'"{(ROOT / "clickgui_sidebar_26_71.c").as_posix()}"'), encoding="utf-8")
+    subprocess.run(["gcc", "-O1", "-w", "-fno-jump-tables", "-I", str(ROOT), str(c), "-o", str(exe)], check=True); never = 10 ** 9
+    def begin(*when): return [int(x) for x in subprocess.run([str(exe), *map(str, when)], capture_output=True, text=True, timeout=20).stdout.split()]
+    r = begin(0, 0, never, never); check("nothing is loading: starts within 2 seconds, without asking for you", r[0] == 1 and r[1] < 2000 and r[2] == 0, r)
+    r = begin(3000, 0, never, never); check("the game is still opening: waits for it", r[0] == 1 and 4000 < r[1] < 6000, r)
+    r = begin(0, 9000, 8800, never); check("a world is loading: waits until that is done", r[0] == 1 and 9000 <= r[1] < 9600, r)
+    r = begin(0, never, 0, never); check("on a server where the game says so for ever: you are there, so it starts", r[0] == 1 and r[1] < 4500, r)
+    r = begin(0, never, 20000, never); check("the same while you join: starts when you are there", r[0] == 1 and 20500 < r[1] < 22000, r)
+    r = begin(0, never, 0, 1); check("you are there but the world stands still: that counts as loading, and has an end before the launcher's 130 seconds", r[0] == 1 and 100000 < r[1] < 125000, r)
+    r = begin(never, 0, never, never); check("no game: gives up after two minutes", r[0] == 0 and 119000 < r[1] < 121000, r)
     tmp = Path(tmp); c = tmp / "h.c"; exe = tmp / "h.exe"; (tmp / "Yorune").mkdir()
     c.write_text(HARNESS.replace('"clickgui_sidebar_26_71.c"', f'"{(ROOT / "clickgui_sidebar_26_71.c").as_posix()}"'), encoding="utf-8")
     subprocess.run(["gcc", "-O1", "-w", "-fno-jump-tables", "-I", str(ROOT), str(c), "-o", str(exe)], check=True)

@@ -77,11 +77,11 @@ static float stand_(float x, float y, float z) { float top = -99, b[2][6]; for (
 /* monsters */
 typedef struct { uint8_t a[0x700]; float b[8], s[9]; int type; float hp; int cool, fuse, shots, bow; uint8_t at[0x90]; } Mob; static Mob mobs[12]; static int nmobs;
 /* the registry: five lists */
-#define POOLS 9
+#define POOLS 10
 #ifndef MC_EQUIPMENT
 #define MC_EQUIPMENT 0xB06141A9u
 #endif
-static uint8_t abil_[ABILITIES_SIZE]; static uint8_t store[POOLS][0x100], nodes[POOLS * 32], ownd[128 * 8], typd[128 * 4], eqd[128 * 16], srcd[16 * 16], bodyd[64], headd[64]; static int64_t bucket[1]; static uint32_t page[POOLS][2048], ids[POOLS][128]; static void *pages[POOLS][1], *data[POOLS][1];
+static uint8_t abil_[ABILITIES_SIZE]; static uint8_t store[POOLS][0x100], nodes[POOLS * 32], ownd[128 * 8], typd[128 * 4], eqd[128 * 16], srcd[16 * 16], bodyd[64], headd[64], userd[USER_ID_SIZE * 2]; static int64_t bucket[1]; static uint32_t page[POOLS][2048], ids[POOLS][128]; static void *pages[POOLS][1], *data[POOLS][1];
 static void put(int p, uint32_t id, int yes) { uint32_t *n = ids[p]; int c = (int)(*(uint32_t **)(store[p] + 0x28) - n), at = -1; for (int i = 0; i < c; i++) if (n[i] == id) at = i; if (yes && at < 0) { n[c] = id; page[p][id] = c; c++; } if (!yes && at >= 0) { n[at] = n[--c]; page[p][n[at]] = at; page[p][id] = 0xFFFFFFFF; } *(uint32_t **)(store[p] + 0x28) = n + c; }
 /* what somebody holds and wears: two boxes of things for each */
 typedef struct { void **vt; int kind; } Worn; static Worn worn_[128][2]; static void *wornvt[8]; static uint8_t wearing[3][0x100], wear_item[3][0x300]; static void *wear_held[3]; static int calm_;
@@ -261,7 +261,7 @@ int main(int argc, char **argv) {
     *(void **)(sup + 0xB8) = &bag; bagvt[7] = bag_get; bagvt[0xE0 / 8] = bag_empty;
     static const char *tool[10] = {"diamond_sword", "diamond_pickaxe", "iron_shovel", "minecraft:torch", "diamond", "minecraft:cobblestone", "minecraft:amethyst_shard", "minecraft:cooked_beef", "minecraft:golden_apple", "minecraft:quartz"}; itemvt[VT_ITEM_DAMAGE / 8] = f_damage;
     for (int i = 0; i < 10; i++) { held[i] = item[i]; *(void **)(items[i] + 8) = &held[i]; items[i][0x22] = 1; *(void **)item[i] = itemvt; make_str((Str *)(item[i] + 0xD8), tool[i]); }
-    static const uint32_t key[POOLS] = {MC_ACTOR_OWNERS, MC_ACTOR_TYPES, HASH_BLOCK_SOURCE, MC_ON_GROUND, MC_IN_WATER, HASH_BODY_TURN, 0x018B1887u, MC_EQUIPMENT, MC_ABILITIES}; void *dat[POOLS] = {ownd, typd, srcd, 0, 0, bodyd, keys, eqd, abil_}; ctx_make();
+    static const uint32_t key[POOLS] = {MC_ACTOR_OWNERS, MC_ACTOR_TYPES, HASH_BLOCK_SOURCE, MC_ON_GROUND, MC_IN_WATER, HASH_BODY_TURN, 0x018B1887u, MC_EQUIPMENT, MC_ABILITIES, MC_USER_ID}; void *dat[POOLS] = {ownd, typd, srcd, 0, 0, bodyd, keys, eqd, abil_, userd}; ctx_make();
     *(void **)(reg + 0x48) = bucket; *(void **)(reg + 0x50) = bucket + 1; *(void **)(reg + 0x68) = nodes; *(void **)(reg + 0x70) = nodes + sizeof nodes;
     for (int p = 0; p < POOLS; p++) { for (int i = 0; i < 2048; i++) page[p][i] = 0xFFFFFFFF; *(int64_t *)(nodes + 32 * p) = p + 1 < POOLS ? p + 1 : -1; *(uint32_t *)(nodes + 32 * p + 8) = key[p]; *(void **)(nodes + 32 * p + 16) = store[p]; pages[p][0] = page[p]; data[p][0] = dat[p]; *(void **)(store[p] + 8) = pages[p]; *(void **)(store[p] + 16) = pages[p] + 1; *(void **)(store[p] + 0x20) = *(void **)(store[p] + 0x28) = ids[p]; *(void **)(store[p] + 0x50) = data[p]; }
     put(0, 5, 1); put(1, 5, 1); put(2, 5, 1); put(5, 5, 1); put(6, 5, 1); put(8, 5, 1); wear_(5, 0, 0); *(void **)ownd = lp; *(int *)typd = 319; *(void **)srcd = &src;

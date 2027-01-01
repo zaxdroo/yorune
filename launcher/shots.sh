@@ -3,6 +3,7 @@
 S=$(mktemp -d); mkdir -p $S/data $S/out; X="$(cd "$(dirname "$0")" && pwd)/target/shots/release/yorune-launcher.exe"
 [ "$2" = pages ] && export YORUNE_SHOTS_PAGES=1 && mkdir -p $S/data/Yorune/Configs && cp "${3:-/dev/null}" $S/data/Yorune/Configs/default.conf
 [ -n "$YORUNE_SHOTS_ME" ] && { mkdir -p $S/data/Yorune; cp -r "$YORUNE_SHOTS_ME"/. $S/data/Yorune/; }      # a folder with me.bin, MySkins, play_time.json
+[ "$2" = locker ] && export YORUNE_SHOTS_LOCKER=1
 [ "$2" = create ] && { export YORUNE_SHOTS_CREATE=1; cp "${3:-../Yorune_26_71.dll}" $S/Yorune_26_71.dll; }
 [ "$2" = news ] && export YORUNE_SHOTS_NEWS=1
 [ "$2" = update ] && export YORUNE_SHOTS_UPDATE=1

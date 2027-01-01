@@ -295,6 +295,31 @@ October¦octubre¦outubro¦octobre¦Oktober¦октябрь¦10月¦10月
 November¦noviembre¦novembro¦novembre¦November¦ноябрь¦11月¦11月
 December¦diciembre¦dezembro¦décembre¦Dezember¦декабрь¦12月¦12月
 Skins¦Skins¦Skins¦Skins¦Skins¦Скины¦皮肤¦スキン
+Locker¦Armario¦Armário¦Casier¦Spind¦Шкафчик¦储物柜¦ロッカー
+{} on¦{} puestos¦{} em uso¦{} portés¦{} angelegt¦Надето: {}¦已穿戴 {} 件¦{}個 装着中
+Emote key: {}¦Tecla de gestos: {}¦Tecla de gestos: {}¦Touche des emotes : {}¦Emote-Taste: {}¦Клавиша эмоций: {}¦表情键:{}¦エモートキー: {}
+From the front¦De frente¦De frente¦De face¦Von vorn¦Спереди¦从正面¦正面から
+From behind¦Por detrás¦Por trás¦De dos¦Von hinten¦Сзади¦从背后¦後ろから
+As it is¦Sin cambios¦Sem mudar¦Inchangée¦Unverändert¦Как есть¦保持不变¦そのまま
+Emotes¦Gestos¦Gestos¦Emotes¦Emotes¦Эмоции¦表情¦エモート
+Wings¦Alas¦Asas¦Ailes¦Flügel¦Крылья¦翅膀¦翼
+Head¦Cabeza¦Cabeça¦Tête¦Kopf¦Голова¦头部¦頭
+Tail¦Cola¦Cauda¦Queue¦Schweif¦Хвост¦尾巴¦しっぽ
+Pet¦Mascota¦Mascote¦Compagnon¦Haustier¦Питомец¦宠物¦ペット
+Aura¦Aura¦Aura¦Aura¦Aura¦Аура¦光环¦オーラ
+Moves¦Movimientos¦Movimentos¦Mouvements¦Bewegungen¦Движения¦动作¦動き
+Press it in the game, scroll or point at an emote, then click¦Púlsala en el juego, gira la rueda o apunta a un gesto y haz clic¦Aperte no jogo, role ou aponte para um gesto e clique¦Appuie dessus en jeu, fais défiler ou vise une emote, puis clique¦Im Spiel drücken, scrollen oder auf ein Emote zeigen, dann klicken¦Нажми в игре, прокрути или наведи на эмоцию и щёлкни¦在游戏中按下,滚动或指向一个表情,然后点击¦ゲーム内で押し、スクロールするかエモートを指してクリック
+On the back¦En la espalda¦Nas costas¦Dans le dos¦Auf dem Rücken¦На спине¦背部¦背中
+Face¦Cara¦Rosto¦Visage¦Gesicht¦Лицо¦面部¦顔
+Hands¦Manos¦Mãos¦Mains¦Hände¦Руки¦手部¦手
+Feet¦Pies¦Pés¦Pieds¦Füße¦Ноги¦脚部¦足
+The second page: right click while the wheel is open¦La segunda página: clic derecho con la rueda abierta¦A segunda página: clique direito com a roda aberta¦La deuxième page : clic droit quand la roue est ouverte¦Die zweite Seite: Rechtsklick, während das Rad offen ist¦Вторая страница: правый клик при открытом колесе¦第二页:轮盘打开时点击右键¦2ページ目:ホイールを開いて右クリック
+Nothing on¦Nada puesto¦Nada em uso¦Rien de porté¦Nichts angelegt¦Ничего не надето¦未穿戴¦何も装着していません
+Point at something to try it on¦Apunta a algo para probarlo¦Aponte para algo para experimentar¦Vise quelque chose pour l'essayer¦Zeig auf etwas, um es anzuprobieren¦Наведи на вещь, чтобы примерить¦指向物品即可试穿¦指すと試着できます
+Nothing¦Nada¦Nada¦Rien¦Nichts¦Ничего¦无¦なし
+Players with Yorune see it on you. Press F5 in the game to see yourself.¦Los jugadores con Yorune te lo ven puesto. Pulsa F5 en el juego para verte.¦Quem usa Yorune vê em você. Aperte F5 no jogo para se ver.¦Les joueurs avec Yorune le voient sur toi. Appuie sur F5 en jeu pour te voir.¦Spieler mit Yorune sehen es an dir. Drück im Spiel F5, um dich zu sehen.¦Игроки с Yorune видят это на тебе. Нажми F5 в игре, чтобы увидеть себя.¦使用 Yorune 的玩家能看到你的装扮。在游戏中按 F5 可看到自己。¦Yorune を使う人にはあなたの姿が見えます。F5で自分を見られます。
+Take it off the wheel¦Quitar de la rueda¦Tirar da roda¦Retirer de la roue¦Vom Rad nehmen¦Убрать с колеса¦从轮盘移除¦ホイールから外す
+What you picked could not be saved¦No se pudo guardar tu selección¦Não foi possível salvar sua seleção¦Ton choix n'a pas pu être enregistré¦Deine Auswahl konnte nicht gespeichert werden¦Не удалось сохранить выбор¦无法保存你的选择¦選択を保存できませんでした
 Import skin¦Importar skin¦Importar skin¦Importer un skin¦Skin laden¦Добавить скин¦导入皮肤¦スキンを追加
 All skins¦Todas las skins¦Todas as skins¦Tous les skins¦Alle Skins¦Все скины¦全部皮肤¦スキン一覧
 Pick a skin picture¦Elige una imagen de skin¦Escolha uma imagem de skin¦Choisis une image de skin¦Skin-Bild auswählen¦Выберите картинку скина¦选择皮肤图片¦スキン画像を選ぶ
@@ -303,6 +328,13 @@ Play once with Yorune, and your character shows up here¦Juega una vez con Yorun
 Slim arms¦Brazos finos¦Braços finos¦Bras fins¦Schmale Arme¦Тонкие руки¦细手臂¦細い腕
 Wide arms¦Brazos anchos¦Braços largos¦Bras larges¦Breite Arme¦Широкие руки¦粗手臂¦太い腕
 The skin you wear in the game¦La skin que llevas en el juego¦A skin que você usa no jogo¦Le skin que tu portes en jeu¦Der Skin, den du im Spiel trägst¦Скин, который на вас в игре¦你在游戏中使用的皮肤¦ゲームで使っているスキン
+Wear it now¦Ponértela ya¦Vestir agora¦Porter maintenant¦Jetzt tragen¦Надеть сейчас¦立即穿上¦今すぐ着る
+Take it off¦Quitártela¦Tirar¦Enlever¦Ablegen¦Снять¦脱下¦外す
+At once, also while you play¦Al instante, también mientras juegas¦Na hora, mesmo enquanto joga¦Tout de suite, même en jeu¦Sofort, auch während du spielst¦Сразу, даже во время игры¦立即生效,游玩时也可以¦プレイ中でもすぐ反映
+For good, also without Yorune¦Para siempre, también sin Yorune¦De vez, também sem o Yorune¦Pour de bon, même sans Yorune¦Dauerhaft, auch ohne Yorune¦Насовсем, и без Yorune¦长期使用,没有 Yorune 也可以¦ずっと、Yorune なしでも
+Other players see it¦Los demás la ven¦Os outros veem¦Les autres le voient¦Andere sehen ihn¦Другие видят его¦其他玩家可见¦他の人にも見える
+Your own skin is back¦Tu skin ha vuelto¦Sua skin voltou¦Ton skin est de retour¦Dein eigener Skin ist zurück¦Ваш скин вернулся¦已恢复你自己的皮肤¦元のスキンに戻りました
+It is on in the game¦Ya la llevas en el juego¦Já está no jogo¦Il est porté en jeu¦Er ist im Spiel an¦Он надет в игре¦已在游戏中穿上¦ゲームで着ています
 Use in Minecraft¦Usar en Minecraft¦Usar no Minecraft¦Utiliser dans Minecraft¦In Minecraft nutzen¦Взять в Minecraft¦在 Minecraft 中使用¦Minecraft で使う
 Minecraft opens and takes it. Then pick it there: Dressing Room, Classic Skins¦Minecraft se abre y la toma. Luego elígela allí: Vestidor, Skins clásicas¦O Minecraft abre e recebe. Depois escolha lá: Provador, Skins clássicas¦Minecraft s'ouvre et le prend. Choisis-le ensuite là-bas : Vestiaire, Skins classiques¦Minecraft öffnet sich und nimmt ihn. Dann dort auswählen: Umkleide, Klassische Skins¦Minecraft откроется и возьмёт его. Затем выберите его там: Гардеробная, Классические скины¦Minecraft 会打开并导入。然后在游戏的更衣室、经典皮肤中选择它¦Minecraft が開いて取り込みます。あとはドレッシングルームのクラシックスキンで選んでください
 Drag to turn it, click to say hello¦Arrastra para girarlo, haz clic para saludar¦Arraste para girar, clique para dizer oi¦Fais glisser pour le tourner, clique pour saluer¦Ziehen dreht, Klicken grüßt¦Тяните, чтобы повернуть, щёлкните, чтобы поздороваться¦拖动旋转，点击打招呼¦ドラッグで回転、クリックであいさつ

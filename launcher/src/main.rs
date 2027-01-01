@@ -6,6 +6,7 @@ mod character;
 mod data_dir;
 mod lang;
 mod live;
+mod locker;
 mod lang_table;
 mod launcher_cfg;
 mod logbook;

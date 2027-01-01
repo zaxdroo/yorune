@@ -244,6 +244,7 @@ impl LauncherApp {
     /// Looks for what the client wrote, and counts the time you play.
     pub(super) fn tick_character(&mut self) {
         self.character.look_again();
+        self.locker.follow(&self.character);
         if let Some(g) = self.games.first() {
             let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
             if self.character.times.playing(now, g.age.as_secs() as u32, character::today(), character::since_midnight()) && self.skins.saved.elapsed() > Duration::from_secs(20) {
@@ -254,13 +255,16 @@ impl LauncherApp {
     }
 
     /// Your character, as big as `room` allows: turns with the mouse, looks at it, waves when clicked. `place` tells several apart.
-    fn render_character(&mut self, ui: &mut egui::Ui, pal: &Palette, place: &'static str, key: &str, skin: &Skin, name: Option<&str>, room: Rect) {
+    fn render_character(&mut self, ui: &mut egui::Ui, pal: &Palette, place: &'static str, skin: &Skin, name: Option<&str>, room: Rect) {
         let ctx = ui.ctx().clone();
         let animate = self.cfg.mascot_animated;
         let now = Instant::now();
-        let tex = self.skins.picture(&ctx, key, self.character.turn, skin);
         let tag = if name.is_some() { 40.0 } else { 6.0 };
-        let unit = ((room.height() - tag - 16.0) / 34.5).min(room.width() / 21.0).max(1.0);
+        // what it wears needs room: wings and a pet at the sides, a hat below the name
+        let on = |k: usize| !self.locker.picks.worn[k].is_empty();
+        let hat = if on(1) { 7.0 } else { 0.0 };
+        let wide = if on(0) { 59.0 } else if on(5) { 44.0 } else { 21.0 };
+        let unit = ((room.height() - tag - 16.0) / (34.5 + hat)).min(room.width() / wide).max(1.0);
         let feet = Pos2::new(room.center().x, room.bottom() - 12.0);
         let spot = Rect::from_min_max(feet - Vec2::new(10.0 * unit, 34.0 * unit), feet + Vec2::new(10.0 * unit, 4.0)).intersect(room);
         let resp = ui.interact(spot, ui.id().with(("character", place)), Sense::click_and_drag()).on_hover_cursor(egui::CursorIcon::Grab);
@@ -298,12 +302,26 @@ impl LauncherApp {
         // the ground it stands on
         let ground = Rect::from_center_size(feet + Vec2::new(0.0, -0.4 * unit), Vec2::new((17.0 - hop * 4.0) * unit, 4.2 * unit));
         p.add(Shape::ellipse_filled(ground.center(), ground.size() * 0.5, pal.ink.gamma_multiply(0.16)));
-        paint(&p, &tex, skin.slim, feet - Vec2::new(0.0, hop * 2.4 * unit), unit, &look, if pal.is_dark { Color32::from_rgb(0x0C, 0x0A, 0x08) } else { pal.ink }, (unit * 0.17).clamp(1.2, 2.6));
+        // the same body the Locker draws, with what you picked there
+        let d = f32::to_degrees;
+        let mut pose = [0.0; 24];
+        pose[1] = hop * 2.4;
+        (pose[9], pose[10]) = (d(look.head.y), -d(look.head.x));
+        (pose[12], pose[14]) = (-d(look.walk), 2.9 + look.breath * 1.7);
+        (pose[15], pose[17]) = (d(look.walk) * (1.0 - look.wave), -2.9 - look.breath * 1.7 - d(look.wave * 2.55));
+        (pose[18], pose[21]) = (d(look.walk), -d(look.walk));
+        let worn = self.locker.picks.worn_models();
+        let whole = room.expand2(Vec2::new(0.0, 3.0));
+        let show = crate::locker::Show {
+            skin: Some(skin), pose, worn: &worn, effect: None, time: clock, air: false, fast: 0.0, yaw: look.yaw, pitch: look.pitch, unit, spot: [0.0; 2], middle: [0.0, 16.0, 0.0],
+            ink: if pal.is_dark { [0x0C, 0x0A, 0x08, 255] } else { pal.ink.to_array() }, line: (unit * 0.17).clamp(1.2, 2.6),
+        };
+        self.live_picture(ui, place, whole, feet - Vec2::new(0.0, 16.0 * unit), show);
         if let Some(name) = name {
             // above the head, as in the game
             let font = theme::fit(&p, name, bold(17.0), room.width() - 40.0);
             let w = p.layout_no_wrap(name.to_owned(), font.clone(), pal.ink).size().x;
-            let at = Pos2::new(feet.x, (feet.y - (34.6 + hop * 2.4) * unit - 15.0).max(room.top() + 15.0));
+            let at = Pos2::new(feet.x, (feet.y - (34.6 + hat + hop * 2.4) * unit - 15.0).max(room.top() + 15.0));
             let r = Rect::from_center_size(at, Vec2::new(w + 22.0, 28.0));
             p.rect_filled(r, pal.cr(7.0), Color32::from_black_alpha(if pal.is_dark { 165 } else { 215 }));
             p.text(r.center(), Align2::CENTER_CENTER, name, font, Color32::from_rgb(0xFA, 0xF6, 0xEC));
@@ -314,10 +332,9 @@ impl LauncherApp {
     /// The right half of the Play page: you, your name, and the way to other skins.
     pub(super) fn render_you(&mut self, ui: &mut egui::Ui, pal: &Palette, room: Rect) {
         let Some(skin) = self.character.shown(&self.cfg.shown_skin).cloned() else { return };
-        let key = self.shown_key();
         let name = self.character.name().map(str::to_owned);
         let low = Rect::from_min_max(Pos2::new(room.left(), room.bottom() - 34.0), room.max);
-        self.render_character(ui, pal, "play", &key, &skin, name.as_deref(), Rect::from_min_max(room.min, Pos2::new(room.right(), low.top() - 14.0)));
+        self.render_character(ui, pal, "play", &skin, name.as_deref(), Rect::from_min_max(room.min, Pos2::new(room.right(), low.top() - 14.0)));
         self.skin_buttons(ui, pal, low, true);
     }
 
@@ -335,7 +352,7 @@ impl LauncherApp {
         }
     }
 
-    fn shown_key(&self) -> String {
+    pub(super) fn shown_key(&self) -> String {
         if self.character.owned.iter().any(|o| o.name == self.cfg.shown_skin) { self.cfg.shown_skin.clone() } else { String::new() }
     }
 
@@ -398,11 +415,13 @@ impl LauncherApp {
         let key = self.shown_key();
         let shown = self.character.shown(&key).cloned();
         let name = self.character.name().map(str::to_owned);
-        let foot = 78.0;
+        // two buttons for your own skins: side by side, or one below the other
+        let stacked = !key.is_empty() && wide < 330.0;
+        let foot = if stacked { 116.0 } else { 78.0 };
         match &shown {
             Some(skin) => {
                 let room = Rect::from_min_max(left.min + Vec2::new(10.0, 12.0), left.max - Vec2::new(10.0, foot));
-                self.render_character(ui, pal, "page", &key, skin, name.as_deref(), room);
+                self.render_character(ui, pal, "page", skin, name.as_deref(), room);
             }
             None => {
                 let room = Rect::from_min_max(left.min + Vec2::new(24.0, 66.0), left.max - Vec2::new(24.0, 14.0));
@@ -421,8 +440,23 @@ impl LauncherApp {
                 let what = if key.is_empty() { t("The skin you wear in the game").to_owned() } else { format!("{key}  -  {}", t(word)) };
                 ui.add(Label::new(RichText::new(what).font(body(13.0)).color(pal.ink_soft)).truncate());
                 ui.add_space(4.0);
-                if !key.is_empty() {
-                    if accent_button(ui, pal, "Use in Minecraft", true).clicked() {
+                let here = self.locker.picks.skin == key;
+                if !here || !key.is_empty() {
+                    let mut wear = false;
+                    let mut pack = false;
+                    let side_by_side = egui::Layout::left_to_right(egui::Align::Center);
+                    ui.with_layout(if stacked { egui::Layout::top_down(egui::Align::Center) } else { side_by_side }, |ui| {
+                        wear = accent_button(ui, pal, if here { "Take it off" } else { "Wear it now" }, true).on_hover_text(t("At once, also while you play")).clicked();
+                        if !key.is_empty() {
+                            pack = button(ui, pal, "Use in Minecraft", true).on_hover_text(t("For good, also without Yorune")).clicked();
+                        }
+                    });
+                    if wear {
+                        self.locker.picks.skin = if here { String::new() } else { key.clone() };
+                        self.locker.keep();
+                        self.skins.say(Ok(Msg::new(if self.locker.picks.skin.is_empty() { "Your own skin is back" } else { "It is on in the game" })));
+                    }
+                    if pack {
                         let r = character::write_pack(&key, skin);
                         match &r {
                             Ok(file) => {
@@ -528,8 +562,13 @@ impl LauncherApp {
                 self.cfg.save();
             }
             label(ui, pal, "Show it on the Play page");
+            ui.add_space(14.0);
+            if toggle(ui, pal, &mut self.locker.picks.share) {
+                self.locker.keep();
+            }
+            label(ui, pal, "Other players see it");
             ui.add_space(6.0);
-            if ui.available_width() > 290.0 { ui.add(Label::new(RichText::new(t("You can also drop a skin picture onto the launcher")).font(body(12.5)).color(pal.ink_soft)).truncate()); }
+            if ui.available_width() > 320.0 { ui.add(Label::new(RichText::new(t("You can also drop a skin picture onto the launcher")).font(body(12.5)).color(pal.ink_soft)).truncate()); }
         });
         match pick {
             Some(None) => self.import_skin(),

@@ -1692,7 +1692,7 @@ def main():
         cgui_raw = f.read()
     assert OLD_NAME.upper() not in cgui_raw.upper(), "menu blob is out of date, run build_menu.sh"
     CGUI_VA = HBEXT_VA + HBEXT_SIZE  # 0x428000
-    CGUI_SIZE = 0x138000              # the Seed tab at 0xA8000, the menu, the extra modules at 0x34000, signposts to the bots at 0x40000, your own modules at 0x60000, drawings for the menu at 0x70000 and the bots at 0xC8000 (the build scripts check that they do not meet)
+    CGUI_SIZE = 0x178000              # the Seed tab at 0xA8000, the menu, the extra modules at 0x34000, signposts to the bots at 0x40000, your own modules at 0x60000, drawings for the menu at 0x70000 and the bots at 0xC8000 (the build scripts check that they do not meet)
     assert len(cgui_raw) <= CGUI_SIZE, f"clickgui_sidebar_26_71.bin too large: {len(cgui_raw)}"
     cgui_padded = bytearray(cgui_raw + b"\x00" * (CGUI_SIZE - len(cgui_raw)))
 
@@ -1756,6 +1756,14 @@ def main():
             f"entity list found ({name}) -> adopt_storage @ {hex(site)}",
             manifest["null_safety_guards"],
         )
+
+    # Its own wait "while the game is loading" has no end, and on some servers the game never stops saying so: cgui_wait_for_game does it
+    patch_bytes(
+        buf, reloc_ranges, va_to_file_off(pe, 0x1801EA75F),
+        bytes.fromhex("7409"), bytes.fromhex("eb09"),
+        "start-up: wait while loading -> cgui_wait_for_game did that @ 0x1801ea75f",
+        manifest["null_safety_guards"],
+    )
 
     # Wire 5 surgical call-site hooks into .cgui entry table (+0x00..+0x20):
     cgui_call_hooks = [
@@ -1865,6 +1873,14 @@ def main():
         bytes.fromhex("488b0d22ad3000488b01ff90c8000000"),
         bytes.fromhex("400fb6ce") + b"\xe8" + struct.pack("<i", CGUI + 0x80 - 0x1800AFD78) + b"\x90" * 7,
         "mouse cancel gate -> cgui_should_block_mouse",
+    )
+    # The game takes the mouse, unless the menu is open: nor while the emote wheel or the Locker is. The same question, asked as if for a click.
+    check_no_reloc_overlap(reloc_ranges, va_to_file_off(pe, 0x1800AF648), 16, "grab mouse gate -> cgui_should_block_mouse")
+    hud_patch(
+        0x1800AF648,
+        bytes.fromhex("488b0d89b43000488b01ff90c8000000"),
+        bytes.fromhex("b901000000") + b"\xe8" + struct.pack("<i", CGUI + 0x80 - 0x1800AF652) + b"\x90" * 6,
+        "grab mouse gate -> cgui_should_block_mouse",
     )
     for va, detour, entry, what in [
         (0x1800A727C, 0x180058830, 0x60, "drawNineslice detour -> cgui_nineslice_tramp"),

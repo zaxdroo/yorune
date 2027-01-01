@@ -857,6 +857,15 @@ pub fn tab_icon(p: &Painter, tab: &str, c: Pos2, ink: Color32, hover: f32, accen
                 p.rect_filled(Rect::from_min_max(v(x, -0.4), v(x + 1.8, 5.0)), CornerRadius::same(1), ink);
             }
         }
+        "Locker" => {
+            // a pair of wings that beat
+            let up = 1.0 + bob * 0.35;
+            for k in [-1.0, 1.0] {
+                let fill = if hover > 0.0 { accent } else { ink };
+                p.add(egui::Shape::convex_polygon(vec![v(k * 1.2, 1.0), v(k * 4.6, -5.0 - up), v(k * 8.4, -6.4 - up * 1.4), v(k * 6.6, 2.0 - up * 0.5)], fill, Stroke::new(1.2_f32, ink)));
+                p.add(egui::Shape::convex_polygon(vec![v(k * 1.2, 1.4), v(k * 6.4, 3.2 - up * 0.5), v(k * 3.4, 7.6)], fill, Stroke::new(1.2_f32, ink)));
+            }
+        }
         "Create" => {
             // a pencil that writes
             let d = hover * 1.8;

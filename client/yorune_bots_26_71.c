@@ -19,6 +19,8 @@ void turn_camera(uint8_t *lp, const float *by);
 int camera_angles(uint8_t *lp, float *out);
 void *bots_seed(int what, const void *more);
 void *bots_build(int what, const void *more);
+int bots_wheel(void);
+int bots_scroll(int up);
 
 __attribute__((naked, section(".text.entry")))
 void bots_entry_table(void) {
@@ -26,7 +28,9 @@ void bots_entry_table(void) {
             ".p2align 3\n jmp turn_camera\n"                   /* +0x08: also what applyTurnDelta leads to */
             ".p2align 3\n jmp camera_angles\n"                 /* +0x10 */
             ".p2align 3\n jmp bots_seed\n"                    /* +0x18: for the Seed page of the menu */
-            ".p2align 3\n jmp bots_build\n");                  /* +0x20: for the Build page */
+            ".p2align 3\n jmp bots_build\n"                   /* +0x20: for the Build page */
+            ".p2align 3\n jmp bots_wheel\n"
+            ".p2align 3\n jmp bots_scroll\n");               /* +0x28: is the emote wheel open? For the mouse. +0x30: a notch for it */
 }
 
 #include "yorune_shared_26_71.h"
@@ -72,6 +76,26 @@ void bots_entry_table(void) {
 #define MC_SAVE_ENCHANTS     0x32789F0u /* (stack, list): writes the enchantments of a stack */
 #define MC_MAX_STACK         0x325FAF0u /* (stack): so many fit on one */
 #define OFF_MG_SERVER_INST   0x16B8u    /* MinecraftGame: set while this computer runs the world */
+#define OFF_CI_CURSOR_POS    0x5B0u
+#define VT_CI_OPTIONS        0x4A8u      /* ClientInstance: the options */
+#define VT_VIEW_GET          0x3B0u      /* Options: 0 your own eyes, 1 from behind, 2 from the front */
+#define VT_VIEW_SET          0x3A8u
+#define VT_LEVEL_TIME        0x410u      /* Level: the time of its days */
+#define MC_BONES             0xA4D570u   /* (what holds a body, a shape) -> the list of its bones, right before they are drawn */
+#define MC_PLACE_BONES       0x6242A20u  /* (ups, numbers, {bones, how many}, ...): everybody's bones become places here, in one go. Only your own arm goes the old way */
+#define MC_SKIN_DROP         0x5C13550u  /* (ClientInstance, the skin's name): the game lets go of its picture */
+#define MC_SKIN_MAKE         0x5C10440u  /* (ClientInstance, body, skin held twice over, its picture, the cape's, 0, a function or eight zeros): makes it ready to be drawn */
+#define MC_SKIN_WEAR         0x5C13920u  /* (ClientInstance, player, skin held twice over): puts it on */
+#define MC_LOOK_TELL         0x5C132C0u  /* (name of a look with its number, player): he is told as soon as it is ready. It takes the letters for itself */
+#define MC_NAME_COPY         0x104E490u  /* (to, from): letters that belong to the game */
+#define VT_CI_NUMBER         0x8A0u      /* ClientInstance: which player at this computer, 0 for the first */
+#define PACKET_SKIN          0x5D        /* PlayerSkinPacket: whose at 0x30, the skin held twice over at 0x40 */
+#define MC_USER_ID           0x0B845379u /* UserEntityIdentifierComponent: +0xB8 the 16 bytes that tell players apart */
+#define USER_ID_SIZE         0x250u
+#define OFF_PLAYER_CAPE      0xB00u      /* Player: what else of its look is to begin anew */
+#define SKIN_MADE_OF_PARTS   0x1EAu      /* put together in the Character Creator */
+#define VT_BODY              0x358u      /* Player: what holds its body */
+#define MC_LIGHT             0x3FEC5F0u  /* (blocks, answer, cell, least light of lamps): light of the sky, and of lamps in the upper byte */
 #define VT_LEVEL_IS_CLIENT   0x9E8u      /* Level: is it only a copy of what a server has? */
 #define AB_FLYING_KIND       0x174u      /* 2 = yes or no, 3 = a number */
 #define AB_FLYING            0x178u
@@ -3427,6 +3451,9 @@ static void build_watch(uint8_t *self, uint8_t *me) {
 }
 
 static void me_tick(uint8_t *lp);
+static void locker_tick(uint8_t *lp);
+static void locker_world(uint8_t *lp);
+static void locker_screen(uint8_t *lp);
 static void bot_tick(void *self, void *gm) {
     uint8_t *me = local_player();
     g_walk.dive = 0;
@@ -3445,6 +3472,7 @@ static void bot_tick(void *self, void *gm) {
         hand_tick(me);
         me_tick(me);
         me_write(me);
+        locker_tick(me);
         g_walls = g_site.on && g_site.stay && !g_site.shut && !g_site.walking && !g_site.digs;
         build_watch(self, me);
         if (pick_tick(self, me, gm)) { g_walk.on = 0; gate_close(); g_bot.status = "You are picking a place"; return; }
@@ -3597,7 +3625,7 @@ static int blocks_left(Brain *b, int draw) {
 static void bot_world(void *self) {
     uint8_t *lp = local_player();
     Brain *b = g_brain;
-    if (lp) places_world(self, lp);
+    if (lp) { places_world(self, lp); locker_world(lp); }
     if (lp && g_bp.who == lp) plan_world(lp);
     if (!working(self) || !lp || lp != g_lp || !b || !blocks_open(lp, &g_blocks)) return;
     if (!U8(self, XB_FREE_LOOK) && !building() && g_look.ticks > 0 && keys_usable()) {       /* turn the camera itself, smoothly */
@@ -3659,6 +3687,7 @@ static void alive_text(uint8_t *lp, char *out, int cap) {
 static void bot_draw(void *self, void *ctx) {
     (void)ctx;
     float w, h;
+    if (local_player()) locker_screen(local_player());
     if (g_bp.f.placing || g_bp.f.picking || building() || (g_bp.f.placed && !working(self) && !g_pick.on)) { if (g_bp.who == local_player() && can_draw(&w, &h) && local_player()) plan_draw(w, h); return; }
     if ((!g_pick.on && (!working(self) || !(U8(self, XB_INFO) || g_site.on))) || !can_draw(&w, &h) || !local_player()) return;
     if (g_pick.on) { if (g_brain && blocks_open(local_player(), &g_blocks)) pick_draw(local_player(), w, h); return; }
@@ -3965,6 +3994,9 @@ static uint8_t g_added;
 #include "aimassist_26_71.h"
 #include "lagswitch_26_71.h"
 #include "crystal_26_71.h"
+#include "locker_26_71.h"
+int bots_wheel(void) { return locker_mouse(); }
+int bots_scroll(int up) { return locker_scroll(up); }
 
 void bots_register(void *manager) {
     typedef void (*others_fn)(void *);
@@ -3974,6 +4006,7 @@ void bots_register(void *manager) {
     g_manager = manager;
     server_hits_start(find_module(RVA_HITBOX_TABLE));
     server_fly_start(find_module(RVA_FLY_TABLE));
+    locker_start();
     uint8_t *m;
     if ((m = add_module(manager, BOT, 4, "XrayBot", "Mines for you", bot_name, (void *)bot_tick, (void *)bot_stop, (void *)bot_draw))) {
         void *volatile *vt = g_table[BOT];

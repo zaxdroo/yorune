@@ -35,7 +35,7 @@ impl ModulesPage {
 }
 
 /// The number Windows has for a key.
-fn windows_key(key: egui::Key) -> Option<i64> {
+pub(super) fn windows_key(key: egui::Key) -> Option<i64> {
     use egui::Key as K;
     let name = key.name();
     if let [c @ (b'0'..=b'9' | b'A'..=b'Z')] = name.as_bytes() {
