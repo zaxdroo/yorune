@@ -8,6 +8,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 HARNESS = r'''
 #include "clickgui_sidebar_26_71.c"
+void *bots_build(int what, const void *more) { (void)what; (void)more; return 0; }
 int printf(const char *, ...); int strcmp(const char *, const char *); char *gets_s(char *, unsigned long long); int fflush(void *);
 __declspec(dllimport) void *__stdcall VirtualAlloc(void *, unsigned long long, unsigned long, unsigned long);
 __declspec(dllimport) void *__stdcall GetModuleHandleW(const unsigned short *);
@@ -31,7 +32,7 @@ static void stub(uint8_t *at, void *to) { at[0] = 0x48; at[1] = 0xB8; *(void **)
 static uint8_t b1; static float f1 = 3.0f, flo = 1.0f, fhi = 7.0f, fneg = -0.25f, nlo = -1.0f; static int32_t i1 = 5, ilo = 0, ihi = 20, e1 = 0;
 static uint8_t choices[3 * 0x70]; static struct { void *owner; uint8_t *a, *b, *c; } en;
 int main(void) {
-    uint8_t *base = VirtualAlloc(0, 0x500000, 0x3000, 0x40);
+    uint8_t *base = VirtualAlloc(0, 0x600000, 0x3000, 0x40);
     *(void **)(base + RVA_IAT_GETMODHANDLEW) = (void *)GetModuleHandleW; *(void **)(base + RVA_IAT_GETPROCADDR) = (void *)GetProcAddress;
     stub(base + RVA_CLOCK_NOW_MS, clock_now); stub(base + RVA_OPERATOR_DELETE, nothing);
     *(uint8_t *)(base + RVA_MODMGR_INIT) = 1;

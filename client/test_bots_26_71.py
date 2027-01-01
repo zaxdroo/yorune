@@ -77,11 +77,11 @@ static float stand_(float x, float y, float z) { float top = -99, b[2][6]; for (
 /* monsters */
 typedef struct { uint8_t a[0x700]; float b[8], s[9]; int type; float hp; int cool, fuse, shots, bow; uint8_t at[0x90]; } Mob; static Mob mobs[12]; static int nmobs;
 /* the registry: five lists */
-#define POOLS 8
+#define POOLS 9
 #ifndef MC_EQUIPMENT
 #define MC_EQUIPMENT 0xB06141A9u
 #endif
-static uint8_t store[POOLS][0x100], nodes[POOLS * 32], ownd[128 * 8], typd[128 * 4], eqd[128 * 16], srcd[16 * 16], bodyd[64], headd[64]; static int64_t bucket[1]; static uint32_t page[POOLS][2048], ids[POOLS][128]; static void *pages[POOLS][1], *data[POOLS][1];
+static uint8_t abil_[ABILITIES_SIZE]; static uint8_t store[POOLS][0x100], nodes[POOLS * 32], ownd[128 * 8], typd[128 * 4], eqd[128 * 16], srcd[16 * 16], bodyd[64], headd[64]; static int64_t bucket[1]; static uint32_t page[POOLS][2048], ids[POOLS][128]; static void *pages[POOLS][1], *data[POOLS][1];
 static void put(int p, uint32_t id, int yes) { uint32_t *n = ids[p]; int c = (int)(*(uint32_t **)(store[p] + 0x28) - n), at = -1; for (int i = 0; i < c; i++) if (n[i] == id) at = i; if (yes && at < 0) { n[c] = id; page[p][id] = c; c++; } if (!yes && at >= 0) { n[at] = n[--c]; page[p][n[at]] = at; page[p][id] = 0xFFFFFFFF; } *(uint32_t **)(store[p] + 0x28) = n + c; }
 /* what somebody holds and wears: two boxes of things for each */
 typedef struct { void **vt; int kind; } Worn; static Worn worn_[128][2]; static void *wornvt[8]; static uint8_t wearing[3][0x100], wear_item[3][0x300]; static void *wear_held[3]; static int calm_;
@@ -174,6 +174,7 @@ static void *t_any(void) { return gui; }
 static int settings, longs; static void r_set(void *m, Str *a, Str *b) { (void)m; settings++; if (a->size > 15 || b->size > 15) longs++; }
 static void *f_new(uint64_t n) { return VirtualAlloc(0, n + 64, 0x3000, 4); }
 static void stub(uint8_t *at, void *to) { at[0] = 0x48; at[1] = 0xB8; *(void **)(at + 2) = to; at[10] = 0xFF; at[11] = 0xE0; }
+static int f_survival(void *p) { (void)p; return 0; }
 static void game(uint32_t rva, void *to) { VirtualAlloc(g_exe + (rva & ~0xFFFu), 0x2000, 0x1000, 0x40); stub(g_exe + rva, to); }
 static void body(void) { box[0] = st[0] - .3f; box[3] = st[0] + .3f; box[1] = st[1] - 1.62f; box[4] = box[1] + 1.8f; box[2] = st[2] - .3f; box[5] = st[2] + .3f; }
 static void place(float x, float y, float z) { st[0] = x; st[1] = y + 1.62f; st[2] = z; st[6] = st[7] = st[8] = 0; body(); }
@@ -253,18 +254,22 @@ int main(int argc, char **argv) {
     stub(g_dll + RVA_REG_BOOL, r_set); stub(g_dll + RVA_REG_FLOAT, r_set); stub(g_dll + RVA_RBTREE_INSERT, f_no); stub(g_dll + RVA_MAP2_INSERT, f_no);
     stub(g_dll + RVA_BOX_LINES, d_box); stub(g_dll + RVA_BOX_FILLED, d_fill); stub(g_dll + RVA_LINE, d_line); stub(g_dll + RVA_DRAW_SET_COLOR, f_no); stub(g_dll + RVA_GET_TESSELLATOR, t_any); stub(g_dll + RVA_GET_SCREEN_CTX, t_any); stub(g_dll + RVA_GET_UI_MATERIAL, t_any);
     stub(g_dll + RVA_TESS_BEGIN, f_no); stub(g_dll + RVA_TESS_COLOR, f_no); stub(g_dll + RVA_TESS_VERTEX, f_no); stub(g_dll + RVA_RENDER_MESH, f_no); stub(g_dll + RVA_DRAW_TEXT, t_draw); stub(g_dll + RVA_TEXT_WIDTH, t_w); stub(g_dll + RVA_TEXT_HEIGHT, t_h); stub(g_dll + RVA_DRAW_FLUSH, f_no);
-    game(MC_BREAK_SPEED, f_speed); game(MC_CREATE_PACKET, f_packet); game(MC_DROP_SLOT, f_drop); set(XB_JUNK, 1); *(float *)(mod + XB_KEEP) = 64;
+    game(MC_GAME_TYPE, f_survival); stub(g_dll + RVA_STACK_MAX_DAMAGE, f_survival); stub(g_dll + RVA_STACK_DAMAGE, f_survival); game(MC_BREAK_SPEED, f_speed); game(MC_CREATE_PACKET, f_packet); game(MC_DROP_SLOT, f_drop); set(XB_JUNK, 1); *(float *)(mod + XB_KEEP) = 64;
     *(void **)(g_dll + RVA_LOCAL_PLAYER) = lp; *(void **)(g_dll + RVA_CLIENT_INSTANCE) = ci; *(void **)(ci + OFF_CI_GUI) = gui; *(float *)(gui + 0x50) = 640; *(float *)(gui + 0x54) = 360; sender.vt = sendvt; sendvt[4] = f_send; *(void **)(ci + OFF_CI_SENDER) = &sender;
     *(void **)lp = lpvt; lpvt[VT_SWING / 8] = v_swing; *(void **)(lp + OFF_STATE) = st; *(void **)(lp + OFF_BOX) = box; *(void **)(lp + OFF_ROTATION) = rot; *(void **)(lp + OFF_REGISTRY) = reg; *(uint32_t *)(lp + OFF_ENTITY) = 5; *(void **)(lp + OFF_SUPPLIES) = sup; *(void **)(lp + OFF_LEVEL) = level; *(void **)(lp + OFF_GAME_MODE) = gm;
     *(void **)gm = gmvt; *(void **)(gm + 8) = lp; gmvt[1] = g_start; gmvt[3] = g_go; gmvt[4] = g_stop; gmvt[9] = g_tick; gmvt[VT_ATTACK / 8] = g_attack;
     *(void **)(sup + 0xB8) = &bag; bagvt[7] = bag_get; bagvt[0xE0 / 8] = bag_empty;
     static const char *tool[10] = {"diamond_sword", "diamond_pickaxe", "iron_shovel", "minecraft:torch", "diamond", "minecraft:cobblestone", "minecraft:amethyst_shard", "minecraft:cooked_beef", "minecraft:golden_apple", "minecraft:quartz"}; itemvt[VT_ITEM_DAMAGE / 8] = f_damage;
     for (int i = 0; i < 10; i++) { held[i] = item[i]; *(void **)(items[i] + 8) = &held[i]; items[i][0x22] = 1; *(void **)item[i] = itemvt; make_str((Str *)(item[i] + 0xD8), tool[i]); }
-    static const uint32_t key[POOLS] = {MC_ACTOR_OWNERS, MC_ACTOR_TYPES, HASH_BLOCK_SOURCE, MC_ON_GROUND, MC_IN_WATER, HASH_BODY_TURN, 0x018B1887u, MC_EQUIPMENT}; void *dat[POOLS] = {ownd, typd, srcd, 0, 0, bodyd, keys, eqd}; ctx_make();
+    static const uint32_t key[POOLS] = {MC_ACTOR_OWNERS, MC_ACTOR_TYPES, HASH_BLOCK_SOURCE, MC_ON_GROUND, MC_IN_WATER, HASH_BODY_TURN, 0x018B1887u, MC_EQUIPMENT, MC_ABILITIES}; void *dat[POOLS] = {ownd, typd, srcd, 0, 0, bodyd, keys, eqd, abil_}; ctx_make();
     *(void **)(reg + 0x48) = bucket; *(void **)(reg + 0x50) = bucket + 1; *(void **)(reg + 0x68) = nodes; *(void **)(reg + 0x70) = nodes + sizeof nodes;
     for (int p = 0; p < POOLS; p++) { for (int i = 0; i < 2048; i++) page[p][i] = 0xFFFFFFFF; *(int64_t *)(nodes + 32 * p) = p + 1 < POOLS ? p + 1 : -1; *(uint32_t *)(nodes + 32 * p + 8) = key[p]; *(void **)(nodes + 32 * p + 16) = store[p]; pages[p][0] = page[p]; data[p][0] = dat[p]; *(void **)(store[p] + 8) = pages[p]; *(void **)(store[p] + 16) = pages[p] + 1; *(void **)(store[p] + 0x20) = *(void **)(store[p] + 0x28) = ids[p]; *(void **)(store[p] + 0x50) = data[p]; }
-    put(0, 5, 1); put(1, 5, 1); put(2, 5, 1); put(5, 5, 1); put(6, 5, 1); wear_(5, 0, 0); *(void **)ownd = lp; *(int *)typd = 319; *(void **)srcd = &src;
-    for (int i = 0; i < 9; i++) if (i > 2) items[i][0x22] = 0; for (int i = 9; i < 36; i++) *(void **)(items[i] + 8) = &held[4]; gmvt[VT_BUILD / 8] = g_build; set(XB_TORCH, 1); set(XB_MENUS, 1); set(XB_BUILD, 1); set(XB_SHELTER, 1); set(XB_EAT, 1); modvt[0xC8 / 8] = f_on; *(void **)mod = modvt; game(0x1675820u, c_get); game(0x169BC20u, c_place); ctrlvt[0x60 / 8] = c_exit; gmvt[0x58 / 8] = g_only_here; game(0x3A9F070u, g_use); gmvt[0x80 / 8] = g_release;
+    put(0, 5, 1); put(1, 5, 1); put(2, 5, 1); put(5, 5, 1); put(6, 5, 1); put(8, 5, 1); wear_(5, 0, 0); *(void **)ownd = lp; *(int *)typd = 319; *(void **)srcd = &src;
+    for (int i = 0; i < 9; i++) if (i > 2) items[i][0x22] = 0; for (int i = 9; i < 36; i++) *(void **)(items[i] + 8) = &held[4]; gmvt[VT_BUILD / 8] = g_build;
+#ifdef VT_BUILD_STOP
+    gmvt[VT_BUILD_STOP / 8] = f_no;
+#endif
+    set(XB_TORCH, 1); set(XB_MENUS, 1); set(XB_BUILD, 1); set(XB_SHELTER, 1); set(XB_EAT, 1); modvt[0xC8 / 8] = f_on; *(void **)mod = modvt; game(0x1675820u, c_get); game(0x169BC20u, c_place); ctrlvt[0x60 / 8] = c_exit; gmvt[0x58 / 8] = g_only_here; game(0x3A9F070u, g_use); gmvt[0x80 / 8] = g_release;
     set(XB_ORES, 1); set(XB_FIGHT, 1); set(XB_SWIM, 1); set(XB_FREE_LOOK, 1); set(XB_PREVIEW, 1); set(XB_INFO, 1); set(XB_BAG, 1); set(XB_COLLECT, 1); *(float *)(mod + XB_RANGE) = 24; *(float *)(mod + XB_LEVEL) = -53; *(float *)(mod + XB_HEALTH) = 8; bot_stop(mod);
 
     if (!strcmp(t, "stutter")) { stutter = 8; t = "mine"; }
@@ -362,6 +367,7 @@ int main(int argc, char **argv) {
         on_ = 1; F32(mod, XB_STACKS) = 2; set(XB_GO_SPOT, 1); set(XB_USE_CHEST, 1); set(XB_PLACES, 1); for (int i = 0; i < 100 && !g_bot.mined; i++) step_(); hudn = 0; boxes = lines = 0; bot_draw(mod, 0); bot_world(mod); printf("goal=%s|%s|%s place=%s marks=%d,%d mined=%d badtext=%d\n", hud[2], hud[3], hud[4], hud[5], boxes, lines, g_bot.mined, badtext); report("end");
     } else if (!strcmp(t, "files")) {                             /* the places are kept in a file: saved, and read again after a new start */
         extern __declspec(dllimport) void *__stdcall GetModuleHandleW(const uint16_t *); extern __declspec(dllimport) void *__stdcall GetProcAddress(void *, const char *); *(void **)(g_dll + RVA_IAT_GETMODULE) = (void *)GetModuleHandleW; *(void **)(g_dll + RVA_IAT_GETPROC) = (void *)GetProcAddress;
+        { static uint8_t skin_[0x200], ref_[16], pic_[64 * 64 * 4]; make_str((Str *)(lp + OFF_PLAYER_NAME), "Some One"); make_str((Str *)(skin_ + SKIN_SHAPE), "humanoid.slim"); *(void **)(lp + OFF_PLAYER_SKIN) = ref_; *(void **)ref_ = skin_; *(uint32_t *)(skin_ + SKIN_FORMAT) = 4; *(uint32_t *)(skin_ + SKIN_WIDTH) = *(uint32_t *)(skin_ + SKIN_HEIGHT) = 64; *(void **)(skin_ + SKIN_PIXELS) = pic_; *(uint64_t *)(skin_ + SKIN_BYTES) = sizeof pic_; for (int i = 0; i < sizeof pic_; i++) pic_[i] = (uint8_t)(i * 7); for (int i = 0; i < 100; i++) me_write(lp); pic_[9]++; *(uint64_t *)(skin_ + SKIN_BYTES) = 5; for (int i = 0; i < 100; i++) me_write(lp); *(uint64_t *)(skin_ + SKIN_BYTES) = sizeof pic_; pic_[10] = 200; for (int i = 0; i < 100; i++) me_write(lp); }
         places_load(); printf("none=%d%d\n", g_place.has_spot, g_place.has_chest); Cell a = {-1204, -59, 30007}, b = {12, 64, -8}; g_place.spot = a; g_place.chest = b; g_place.has_spot = 1; places_save(); memset(&g_place, 0, sizeof g_place); places_load(); printf("read=%d %d %d %d, %d %d %d %d\n", g_place.has_spot, g_place.spot.x, g_place.spot.y, g_place.spot.z, g_place.has_chest, g_place.chest.x, g_place.chest.y, g_place.chest.z); brain(); log_line("hello ", 5, "", 0); log_write(1); log_line("again ", 6, " and ", 7); log_write(1);
     } else if (!strcmp(t, "wetrock") || !strcmp(t, "wetrock0")) { /* deep rock full of ponds, springs and lava pools, ores all over: with blocks to build, or without */
         flow_ = real_ = use_inv = 1; fill(-79, -64, -79, 79, 40, 79, B_STONE); fill(-79, -64, -79, 79, -62, 79, B_BEDROCK);
@@ -545,6 +551,8 @@ def main():
         home = Path(t) / "home"; (home / "Yorune" / "Logs").mkdir(parents=True); fexe = Path(t) / "files.exe"; subprocess.run(["gcc", "-O1", "-w", "-DREAL_FILES", "-fno-builtin", "-I", str(ROOT), "-o", str(fexe), str(Path(t) / "h.c"), "-Wl,--allow-multiple-definition"], check=True)
         o = subprocess.run([str(fexe), "files"], capture_output=True, text=True, timeout=60, env={**os.environ, "LOCALAPPDATA": str(home)}).stdout; log = home / "Yorune" / "Logs" / "xraybot.txt"
         check("the places are still there after a new start, and the logbook is written", "none=00" in o and "read=1 -1204 -59 30007, 0 12 64 -8" in o and log.exists() and "hello 5" in log.read_text() and "again 6 and 7" in log.read_text(), o)
+        me = home / "Yorune" / "me.bin"; raw = me.read_bytes() if me.exists() else b""; px = bytearray(i * 7 & 255 for i in range(64 * 64 * 4)); px[9] = px[9] + 1 & 255; px[10] = 200
+        check("your name and look are written for the launcher, again when they change, and nothing when the picture makes no sense", raw == b"YORUNE ME 1\nname Some One\nslim 1\nsize 64 64\n\n" + bytes(px), raw[:90])
         rs = [f.result() for f in wets["wetrock"] + wets["wetrock0"]]; tot = lambda k: sum(num(x, k) for c, x in rs)
         check(f"rock full of ponds and lava pools: mines {tot('mined'):.0f}, {100 * tot('soaked') / tot('ticks'):.1f}% of the time under water, never in lava, nobody dies", all(c == 0 and num(x, "dead") == 0 and num(x, "lava") == 0 and num(x, "bad") == 0 and num(x, "nearlava") == 0 for c, x in rs) and tot("soaked") < 0.05 * tot("ticks") and tot("mined") > 650 and max(num(x, "most") for c, x in rs) <= 4, "\n".join(x for c, x in rs))
         o = one("lake"); check(f"a lake in the way: builds over it ({num(o, 'placed'):.0f} blocks) and stays dry", num(o, "picked") == 1 and num(o, "placed") >= 10 and num(o, "soaked") == 0, o)
@@ -607,7 +615,7 @@ def main():
         check("list: " + (re.search(r"list=(.*)", o) or [0, "?"])[1], re.search(r"list=Bases: 1, \d+ chunks searched\|4\dm SE   3\d 1 3\d   score \d+", o) and num(o, "badtext") == 0, o)
         check("the village is hidden until you ask for it", "withvillage=Bases: 2" in o, o)
         check(f"at most {num(o, 'most'):.0f} blocks a tick, and chunks that load later are searched later", num(o, "most") <= 6200 and num(o, "later") > 0, o)
-        o = one("register"); check("64 settings, all names and tips short enough", "settings=64 longs=0" in o and "ok" in o, o)
+        o = one("register"); check("77 settings, all names and tips short enough", "settings=77 longs=0" in o and "ok" in o, o)
     print("all good" if not bad else f"{len(bad)} WRONG"); return 1 if bad else 0
 
 

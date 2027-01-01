@@ -10,11 +10,12 @@ from pathlib import Path
 import test_items_26_71 as items
 ROOT = Path(__file__).resolve().parent
 MAIN = r'''
-static SeedFacts g_facts; static int g_no, g_went, g_stopped; static SeedGoal g_goal; static int64_t g_ms;
-void *bots_seed(int what, const void *more) { if (what == 3) return VirtualAlloc(0, *(const uint64_t *)more, 0x3000, 4); if (what == 1) { g_goal = *(const SeedGoal *)more; g_went++; g_facts.going = 1; } if (what == 2) { g_stopped++; g_facts.going = 0; } return g_no ? 0 : &g_facts; }
+static SeedFacts g_facts; static int g_no, g_went, g_stopped, g_asks; static SeedGoal g_goal; static int64_t g_ms;
+void *bots_seed(int what, const void *more) { if (what == 3) return VirtualAlloc(0, *(const uint64_t *)more, 0x3000, 4); if (what == 1) { g_goal = *(const SeedGoal *)more; g_went++; g_facts.going = 1; } if (what == 4) { g_asks++; g_facts.needs.ready = 1; } if (what == 2) { g_stopped++; g_facts.going = 0; } return g_no ? 0 : &g_facts; }
+void *bots_build(int what, const void *more) { (void)what; (void)more; return 0; }
 static int64_t f_ms(void) { return g_ms; }
 static float W_ = 370, H_ = 240;
-static void show(void) { g_ms += 16; for (int i = 0; i < 1; i++) render_seed_tab(100, 40, W_, H_, 0.86f, 1.0f); dr_layer_break(); g_ui.click_l = 0; g_ui.wheel_delta = 0; }
+static void show(void) { g_ms += 16; for (int i = 0; i < 1; i++) render_seed_tab(100, 40, W_, H_, 0.86f, 1.0f, 0); dr_layer_break(); g_ui.click_l = 0; g_ui.wheel_delta = 0; }
 static void press(float x, float y) { g_ui.mx = x; g_ui.my = y; g_ui.click_l = 1; show(); g_ui.mx = g_ui.my = -99; }
 static int settle(void) { for (int i = 0; i < 6000; i++) { int busy = 0; for (int k = 0; k < g_many[g_seed.dim]; k++) { int q = g_order[g_seed.dim][k]; busy |= (g_seed.want[g_seed.dim] >> q & 1) && !g_seed.hunt[q].done; } if (!busy) return i; show(); } return -1; }
 static void list(const char *what) { printf("S\t%s", what); for (int k = 0; k < S_KINDS; k++) if (g_seed.want[g_seed.dim] >> k & 1 && g_rule[k].dim == g_seed.dim) { printf("\t%s", g_kind_name[k]); for (int i = 0; i < g_seed.hunt[k].n && i < 4; i++) printf(" %d,%d", g_seed.hunt[k].f[i].x, g_seed.hunt[k].f[i].z); } printf("\n"); }
@@ -30,7 +31,7 @@ int main(int argc, char **argv) {
     if (argc > 1) {
         cfg_set_look((uint8_t)atoi(argv[1])); g_cfg.language = (uint8_t)atoi(argv[2]); compute_theme_colors(); g_facts.dim = atoi(argv[3]); show();
         if (!g_facts.dim) g_seed.want[0] = 1u << S_VILLAGE | 1u << S_CITY | 1u << S_TRIAL | 1u << S_STRONGHOLD | 1u << S_SHIPWRECK | 1u << S_OUTPOST; settle();
-        press(100 + 6 + 155.0f + 40, 40 + 23 + 26); if (argc > 4) { g_facts.going = 1; str_copy(g_facts.status, 48, "Building a bridge"); } g_ui.mx = 130; g_ui.my = 100;
+        press(100 + 6 + 155.0f + 40, 40 + 23 + 26); if (argc > 4 && argv[4][0] == 'n') { g_facts.needs.ready = 1; g_facts.needs.short_of = 1; g_facts.needs.dig = 117; g_facts.needs.minutes = 18; } else if (argc > 4) { g_facts.going = 1; str_copy(g_facts.status, 48, "Building a bridge"); } else { g_facts.needs.ready = g_facts.needs.sure = 1; g_facts.needs.minutes = 6; g_facts.needs.dig = 310; } g_ui.mx = 130; g_ui.my = 100;
         color4 c = g_ui.c_bg; printf("B %.3f %.3f %.3f\n", c.r, c.g, c.b); g_rec = 1; show(); return 0;
     }
     g_box_[0] = 100; g_box_[1] = 40; g_box_[2] = 470; g_box_[3] = 280;
@@ -45,11 +46,11 @@ int main(int argc, char **argv) {
     /* clicks: the second kind off and on, a place, off it goes, stop */
     g_seed.want[0] = 1; press(150, 40 + 23 + 17 + 5); printf("D\ttoggled\t%d\n", (int)g_seed.want[0]); settle(); press(150, 40 + 23 + 17 + 5); printf("D\ttoggled\t%d\n", (int)g_seed.want[0]);
     press(330, 40 + 23 + 5); printf("D\tpicked\t%d %d\n", g_seed.has_pick, g_seed.pick.x == g_seed.hunt[0].f[0].x && g_seed.pick.z == g_seed.hunt[0].f[0].z);
-    press(440, 280 - 34 + 18); printf("G\t%d\t%s\t%d\t%d\t%d\t%d%d\n", g_went, g_goal.name, g_goal.x == g_seed.pick.x && g_goal.z == g_seed.pick.z, g_goal.flat, g_goal.y > 60 && g_goal.y < 200, g_goal.loot, g_goal.gentle);
-    show(); press(440, 280 - 34 + 18); printf("D\tstopped\t%d\n", g_stopped); press(470 - 6 - 84 - 20, 280 - 34 + 18); press(440, 280 - 34 + 18); printf("D\tnoloot\t%d %d\n", g_goal.loot, g_went); g_facts.going = 0; g_seed.no_loot = 0;
+    press(440, 280 - 44 + 22); printf("G\t%d\t%s\t%d\t%d\t%d\t%d%d\n", g_went, g_goal.name, g_goal.x == g_seed.pick.x && g_goal.z == g_seed.pick.z, g_goal.flat, g_goal.y > 60 && g_goal.y < 200, g_goal.loot, g_goal.gentle);
+    show(); press(440, 280 - 44 + 22); printf("D\tstopped\t%d\n", g_stopped); press(470 - 6 - 84 - 20, 280 - 44 + 16); press(440, 280 - 44 + 22); printf("D\tnoloot\t%d %d\n", g_goal.loot, g_went); g_facts.going = 0; g_seed.no_loot = 0; show(); press(470 - 6 - 84 - 20, 280 - 44 + 9 + 21); g_facts.needs.short_of = 1; g_facts.needs.dig = 117; press(440, 280 - 44 + 22); printf("D\tneeds\t%d %d %d\n", g_goal.shelter, g_goal.anyway, g_asks > 3); g_facts.going = 0; g_facts.needs.short_of = 0; g_seed.no_walls = 0;
     /* the Nether by its button, from the Overworld: no travelling there, and eight times closer */
     press(100 + 370 - 6 - 52 - 26, 40 + 5 + 6); printf("D\tdim\t%d %d\n", g_seed.dim, g_seed.on_x); show(); printf("D\tdim2\t%d %d\n", g_seed.on_x, g_seed.on_z); settle(); list("nether");
-    press(330, 40 + 23 + 5); int went = g_went; press(440, 280 - 34 + 18); printf("D\tnotfromhere\t%d\n", g_went - went);
+    press(330, 40 + 23 + 5); int went = g_went; press(440, 280 - 44 + 22); printf("D\tnotfromhere\t%d\n", g_went - went);
     /* going there changes the page by itself; far away it looks again */
     g_facts.dim = 1; g_facts.x = 12; g_facts.z = -6; show(); g_facts.dim = 0; g_facts.x = 100; g_facts.z = -50; show(); printf("D\tback\t%d\n", g_seed.dim); g_facts.x = 5000; show(); settle(); list("far"); g_facts.dim = 2; g_facts.x = 1500; g_facts.z = 0; show(); settle(); list("end"); g_facts.dim = 0; g_facts.seed = 424242; g_facts.x = 100; g_facts.z = -50; show(); g_seed.want[0] = 1u << S_MANSION | 1u << S_STRONGHOLD; settle(); list("other");
     /* every size, look and language */
@@ -81,13 +82,14 @@ def main():
         for name, want in KNOWN.items():
             world, kind = name; got = S.get(world, {}).get(kind, "").split(); check(f"{world}: {kind} at {want}", all(w in got for w in want.split()), got)
         check("a click switches a kind on and off", (d("toggled"), d("toggled", 1)) == ("16385" if False else d("toggled"), "1") and d("toggled") != "1", D)
+        check("asks what the way takes; Wall in off, and Go anyway when something is missing", d("needs") == "0 1 1", d("needs"))
         check("a click on a place picks it, and the bot is sent there", d("picked") == "1 1" and G == [["1", "Village", "1", "1", "1", "11"]] and d("noloot") == "0 2", (d("picked"), G))
         check("Stop", d("stopped") == "1")
         check("the Nether seen from the Overworld: measured from the place there, no travelling", d("dim").startswith("1") and d("dim2") == "12 -7" and d("notfromhere") == "0" and d("back") == "0", D)
         check(f"every size, look and language: nothing leaves its place ({d('verts')} corners at most)", "OUT" not in out and d("shapes") == "0" and int(d("verts")) < 60000, [l for l in lines if l.startswith("OUT")][:6])
         if len(sys.argv) > 1 and not sys.argv[1].startswith("-"):
             Path(sys.argv[1]).mkdir(exist_ok=True)
-            for f in [pool.submit(items.picture, exe, int(a[0]), int(a[1]), Path(sys.argv[1]) / f"seed_{chr(95).join(a)}.png", a[2:]) for a in (("2", "0", "0"), ("0", "0", "0"), ("1", "0", "1", "going"), ("2", "4", "0"))]: f.result()
+            for f in [pool.submit(items.picture, exe, int(a[0]), int(a[1]), Path(sys.argv[1]) / f"seed_{chr(95).join(a)}.png", a[2:]) for a in (("2", "0", "0"), ("2", "0", "0", "need"), ("0", "0", "0"), ("1", "0", "1", "going"), ("2", "4", "0"))]: f.result()
     print("all good" if not bad else f"{len(bad)} WRONG"); return 1 if bad else 0
 
 

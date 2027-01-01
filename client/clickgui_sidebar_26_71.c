@@ -117,8 +117,9 @@
 #define TAB_FAVORITES           8
 #define TAB_ITEMS               9
 #define TAB_SEED                10
-#define TAB_CUSTOMIZE           11
-#define TAB_COUNT               12
+#define TAB_BUILD               11
+#define TAB_CUSTOMIZE           12
+#define TAB_COUNT               13
 
 /* Config enums */
 #define UI_STYLE_CLASSIC        0
@@ -389,6 +390,8 @@ typedef struct {
     float    insp_scroll_cur;
     float    open_anim;
     float    tab_pill_y;
+    float    side_target, side_cur, side_was;   /* the list of tabs: scrolled by so much */
+    uint8_t  side_tab;
     float    dt;
     float    time_sec;
     int64_t  prev_ms;
@@ -482,6 +485,7 @@ static const char g_tab_names[TAB_COUNT][12] = {
     "Favorites",
     "Items",
     "Seed",
+    "Build",
     "Customize"
 };
 
@@ -672,7 +676,7 @@ static uint64_t fmt_float2(char *dst, uint64_t pos, uint64_t cap, float v) {
 }
 
 #define LANG_COUNT 8
-#define TR_MAX 224
+#define TR_MAX 256
 
 static uint16_t g_tr_at[TR_MAX];   /* where each phrase starts in g_tr_blob */
 static int g_tr_count;
@@ -1701,6 +1705,14 @@ static void dr_tab_icon(int tab, float cx, float cy, float r, color4 c) {
             dr_line(cx + r * 0.62f, cy - r * 0.30f, cx, cy - r * 0.90f, 1.1f, c);
             dr_rect(cx - r * 0.20f, cy - r * 0.45f, cx + r * 0.20f, cy - r * 0.05f, c);
             break;
+        case TAB_BUILD: /* A house */
+            dr_line(cx - r * 0.90f, cy - r * 0.02f, cx, cy - r * 0.85f, 1.05f, c);
+            dr_line(cx + r * 0.90f, cy - r * 0.02f, cx, cy - r * 0.85f, 1.05f, c);
+            dr_line(cx - r * 0.62f, cy - r * 0.10f, cx - r * 0.62f, cy + r * 0.80f, 0.95f, c);
+            dr_line(cx + r * 0.62f, cy - r * 0.10f, cx + r * 0.62f, cy + r * 0.80f, 0.95f, c);
+            dr_line(cx - r * 0.62f, cy + r * 0.80f, cx + r * 0.62f, cy + r * 0.80f, 0.95f, c);
+            dr_rect(cx - r * 0.18f, cy + r * 0.22f, cx + r * 0.18f, cy + r * 0.80f, c);
+            break;
         case TAB_CUSTOMIZE:
             dr_line(cx - r * 0.80f, cy - r * 0.50f, cx + r * 0.80f, cy - r * 0.50f, 0.95f, c);
             dr_line(cx - r * 0.80f, cy + r * 0.02f, cx + r * 0.80f, cy + r * 0.02f, 0.95f, c);
@@ -2629,6 +2641,7 @@ static int32_t parse_int(const char *s);
 #include "seedmenu_26_71.h"
 #if !defined(SEED_APART) && !defined(SEED_PAGE)                               /* tests that are about something else */
 void seed_page(SeedUi *u, float x, float y, float w, float h, float tsz, float alpha) { (void)u; (void)x; (void)y; (void)w; (void)h; (void)tsz; (void)alpha; }
+void build_page(SeedUi *u, float x, float y, float w, float h, float tsz, float alpha) { (void)u; (void)x; (void)y; (void)w; (void)h; (void)tsz; (void)alpha; }
 #endif
 static color4 sd_c(const SeedColor *c) { return c_rgba(c->r, c->g, c->b, c->a); }
 static SeedColor sd_of(color4 c) { SeedColor s = { c.r, c.g, c.b, c.a }; return s; }
@@ -2645,14 +2658,45 @@ static float sd_high(float size) { return dr_font_h(size); }
 static int sd_button(float x, float y, float w, float h, const char *s, int on, float size, float y0, float y1, float alpha) { return draw_button_ex(x, y, w, h, s, (uint8_t)on, 1, size, y0, y1, alpha); }
 static void sd_tip(const char *s) { g_ui.hover_tooltip = s; }
 static int64_t sd_now(void) { return get_now_ms(g_ui.base); }
-static void render_seed_tab(float x, float y, float w, float h, float tsz, float alpha) {
+/* An item of the game's list by its name; found once, then remembered. */
+static const uint8_t *sd_entry(const char *name) {
+    static struct { char name[34]; int at; const uint8_t *list; } seen[64];
+    uint32_t h = 5381;
+    for (const char *s = name; *s; s++) h = h * 33 + (uint8_t)*s;
+    h &= 63;
+    if (seen[h].list != g_items.list || str_cmp_ci(seen[h].name, name) != 0) {
+        seen[h].list = g_items.list; seen[h].at = -1;
+        str_copy(seen[h].name, sizeof(seen[h].name), name);
+        for (int i = 0; i < g_items.total; i++) {
+            uint8_t *item = im_item(g_items.list + (uint32_t)i * IM_ITEM_SIZE);
+            if (item && str_cmp_ci(std_str_cstr((const MsvcStdString *)(item + 0xD8)), name) == 0) { seen[h].at = i; break; }
+        }
+    }
+    return seen[h].at < 0 ? (const uint8_t *)0 : g_items.list + (uint32_t)seen[h].at * IM_ITEM_SIZE;
+}
+static void sd_item(const char *name, float x, float y, float alpha) {
+    const uint8_t *e = alpha > 0.5f ? sd_entry(name) : (const uint8_t *)0;
+    if (e) { dr_layer_break(); im_icon(e, x, y, 0.95f, 0); }
+}
+static int sd_label(const char *name, char *out, int cap) { const uint8_t *e = sd_entry(name); if (e) im_name(e, out, (uint64_t)cap); return e != 0; }
+static void sd_give(const char *name, int count) {
+    const uint8_t *e = sd_entry(name);
+    if (!e) return;
+    if (g_items.gifts < IM_GIFTS) { g_items.gift[g_items.gifts].at = (int)((e - g_items.list) / IM_ITEM_SIZE); g_items.gift[g_items.gifts++].count = count > 1728 ? 1728 : count; }
+}
+static void render_seed_tab(float x, float y, float w, float h, float tsz, float alpha, int build) {
     static SeedUi u;
     u.mx = g_ui.mx; u.my = g_ui.my; u.dt = g_cfg.animations ? g_ui.dt : 1.0f; u.wheel = g_ui.wheel_delta;
     u.click = g_ui.click_l; u.mc = g_ui.is_mc; u.ink = g_ui.is_ink; u.busy = g_ui.drag_kind != DRAG_NONE;
     u.text = sd_of(g_ui.c_text); u.dim = sd_of(g_ui.c_text_dim); u.muted = sd_of(g_ui.c_text_muted); u.accent = sd_of(g_ui.c_accent); u.line = sd_of(g_ui.c_divider);
     u.rect = sd_rect; u.box = sd_box; u.say = sd_say; u.wide = sd_wide; u.high = sd_high; u.button = sd_button; u.bar = im_scrollbar;
     u.tr = tr; u.tip = sd_tip; u.toast = toast_set; u.now = sd_now;
-    seed_page(&u, x, y, w, h, tsz, alpha);
+    if (build) {
+        uint8_t *me = im_player();
+        uint8_t known = me && im_refresh(me);
+        u.item = known ? sd_item : 0; u.label = known ? sd_label : 0; u.give = known && im_own_world() ? sd_give : 0;
+        build_page(&u, x, y, w, h, tsz, alpha);
+    } else seed_page(&u, x, y, w, h, tsz, alpha);
     g_ui.wheel_delta = u.wheel;
     if (!u.click) g_ui.click_l = 0;
 }
@@ -2828,29 +2872,55 @@ static void render_sidebar_ui(uint8_t *base) {
 
     /* Sidebar tabs */
     {
-        float tab_h = f_clamp((body_h + ftr_h - 32.0f) / 12.8f, 12.0f, 22.0f);
-        float ty = wy + hdr_h + 6.0f;
+        /* Customize stays at the bottom; the others scroll when the window is too low for all of them. */
+        float tab_h = f_clamp((body_h + ftr_h - 32.0f) / 12.8f, 15.5f, 22.0f);
         float tx = sb_x + 6.0f;
         float tw = sb_w - 12.0f;
-        float tab_ys[TAB_COUNT];
-
-        for (int t = 0; t < TAB_COUNT; t++) {
-            if (t == TAB_ENABLED) {
-                dr_rect(tx + 3.0f, ty + 2.0f, tx + tw - 3.0f, ty + 3.0f, c_alpha(g_ui.c_divider, alpha));
-                ty += 6.0f;
-            }
-            if (t == TAB_CUSTOMIZE) {
-                float bottom_y = wy + wh - tab_h - 6.0f;
-                if (bottom_y > ty + 4.0f) ty = bottom_y;
-            }
-            tab_ys[t] = ty;
+        float list_y0 = wy + hdr_h + 4.0f, list_y1 = wy + wh - tab_h - 10.0f;
+        float tab_at[TAB_COUNT], tab_ys[TAB_COUNT], tab_as[TAB_COUNT];
+        float ty = 2.0f, rule_at = 0.0f;
+        for (int t = 0; t < TAB_CUSTOMIZE; t++) {
+            if (t == TAB_ENABLED) { rule_at = ty + 2.0f; ty += 6.0f; }
+            tab_at[t] = ty;
             ty += tab_h + 2.0f;
         }
+        float max_side = f_max(0.0f, ty - (list_y1 - list_y0));
+        if (hit(sb_x, list_y0, sb_x + sb_w, list_y1) && g_ui.wheel_delta != 0) {
+            g_ui.side_target += (float)g_ui.wheel_delta * 26.0f;
+            g_ui.wheel_delta = 0;
+        }
+        if (g_ui.side_tab != g_ui.active_tab + 1) {          /* another tab was chosen: all of it in view */
+            g_ui.side_tab = (uint8_t)(g_ui.active_tab + 1);
+            if (g_ui.active_tab < TAB_CUSTOMIZE) {
+                float at = tab_at[g_ui.active_tab];
+                g_ui.side_target = f_clamp(g_ui.side_target, at + tab_h + 2.0f - (list_y1 - list_y0), at - 2.0f);
+            }
+        }
+        g_ui.side_target = f_clamp(g_ui.side_target, 0.0f, max_side);
+        if (g_cfg.animations) g_ui.side_cur = f_lerp(g_ui.side_cur, g_ui.side_target, f_clamp(g_ui.dt * 16.0f, 0.0f, 1.0f));
+        else g_ui.side_cur = g_ui.side_target;
+        for (int t = 0; t < TAB_COUNT; t++) {                /* what is half outside fades: nothing can be cut off here */
+            tab_ys[t] = t == TAB_CUSTOMIZE ? wy + wh - tab_h - 6.0f : list_y0 + tab_at[t] - g_ui.side_cur;
+            float out = f_max(list_y0 - tab_ys[t], tab_ys[t] + tab_h - list_y1);
+            tab_as[t] = t == TAB_CUSTOMIZE ? 1.0f : f_clamp(1.0f - (out - 0.5f) / (tab_h * 0.4f), 0.0f, 1.0f);
+        }
+        float rule_y = list_y0 + rule_at - g_ui.side_cur;
+        if (rule_y > list_y0 && rule_y < list_y1 - 1.0f) dr_rect(tx + 3.0f, rule_y, tx + tw - 3.0f, rule_y + 1.0f, c_alpha(g_ui.c_divider, alpha));
+        if (max_side > 1.0f) {
+            dr_rect(tx + 3.0f, list_y1 + 1.0f, tx + tw - 3.0f, list_y1 + 2.0f, c_alpha(g_ui.c_divider, alpha));
+            im_scrollbar(sb_x + sb_w - 5.0f, list_y0, list_y1 - list_y0, g_ui.side_cur, max_side, ty, alpha);
+        }
 
-        float target_y = tab_ys[g_ui.active_tab < TAB_COUNT ? g_ui.active_tab : 0];
+        /* The pill slides along the list, and moves with it when that scrolls. */
+        int act = g_ui.active_tab < TAB_COUNT ? g_ui.active_tab : 0;
+        float moved = act == TAB_CUSTOMIZE ? 0.0f : g_ui.side_cur - g_ui.side_was;
+        g_ui.side_was = g_ui.side_cur;
+        float target_y = tab_ys[act], pill_a = tab_as[act], shell_a = alpha;
+        g_ui.tab_pill_y -= moved;
         if (!g_ui.tab_pill_init) { g_ui.tab_pill_y = target_y; g_ui.tab_pill_init = 1; }
         else if (g_cfg.animations) g_ui.tab_pill_y = f_lerp(g_ui.tab_pill_y, target_y, f_clamp(g_ui.dt * 18.0f, 0.0f, 1.0f));
         else g_ui.tab_pill_y = target_y;
+        alpha = shell_a * pill_a;
 
         if (g_ui.is_ink) {
             dr_round_rect(tx, g_ui.tab_pill_y, tx + tw, g_ui.tab_pill_y + tab_h, g_cfg.corner_style == CORNER_ROUNDED ? tab_h * 0.5f : g_ui.ctrl_r, c_ink(alpha));
@@ -2869,9 +2939,11 @@ static void render_sidebar_ui(uint8_t *base) {
         }
 
         for (int t = 0; t < TAB_COUNT; t++) {
+            if (tab_as[t] < 0.02f) continue;
+            alpha = shell_a * tab_as[t];
             float iy = tab_ys[t];
             uint8_t sel = (g_ui.active_tab == t);
-            uint8_t hov = hit(tx, iy, tx + tw, iy + tab_h);
+            uint8_t hov = hit(tx, iy, tx + tw, iy + tab_h) && tab_as[t] > 0.3f;
             if (hov && !sel) {
                 if (g_ui.is_mc) dr_rect(tx + 1.0f, iy + 1.0f, tx + tw - 1.0f, iy + tab_h - 1.0f, c_rgba(1.0f, 1.0f, 1.0f, 0.06f * alpha));
                 else dr_round_rect(tx, iy, tx + tw, iy + tab_h, (g_ui.is_ink && g_cfg.corner_style == CORNER_ROUNDED) ? tab_h * 0.5f : g_ui.ctrl_r, c_wash(0.08f * alpha));
@@ -2923,6 +2995,7 @@ static void render_sidebar_ui(uint8_t *base) {
                 }
             }
         }
+        alpha = shell_a;
     }
 
     /* Main Content Area (clipped strictly inside [body_y+2, body_y+body_h-2]) */
@@ -2931,7 +3004,9 @@ static void render_sidebar_ui(uint8_t *base) {
     } else if (g_ui.active_tab == TAB_ITEMS) {
         render_items_tab(main_x, body_y, main_w, body_h, tsz, alpha);
     } else if (g_ui.active_tab == TAB_SEED) {
-        render_seed_tab(main_x, body_y, main_w, body_h, tsz, alpha);
+        render_seed_tab(main_x, body_y, main_w, body_h, tsz, alpha, 0);
+    } else if (g_ui.active_tab == TAB_BUILD) {
+        render_seed_tab(main_x, body_y, main_w, body_h, tsz, alpha, 1);
     } else {
         int vis_idx[MAX_MODS];
         int vis_count = 0;
@@ -3383,8 +3458,9 @@ static void render_sidebar_ui(uint8_t *base) {
                              (g_ui.binding_mod ? "Press any key to bind (ESC cancel, BS/DEL clear)" :
                              (g_ui.hover_tooltip ? g_ui.hover_tooltip :
                              (g_ui.active_tab == TAB_SEED ? "Pick structures, then click a place" :
+                             (g_ui.active_tab == TAB_BUILD ? "Pick a build, place it, then build it" :
                              (g_ui.active_tab == TAB_ITEMS ? "LMB Pick  |  RMB Take  |  Ctrl+F Search" :
-                              "LMB Toggle  |  RMB Settings  |  MMB Bind  |  Ctrl+F Search"))));
+                              "LMB Toggle  |  RMB Settings  |  MMB Bind  |  Ctrl+F Search")))));
         status = tr(status);
         dr_text_clipped(main_x + 9.0f, fy + (ftr_h - dr_font_h(f_tsz)) * 0.5f - 0.1f, main_w - 28.0f, status,
                         c_alpha((g_ui.save_toast_t > 0.0f || g_ui.binding_mod) ? g_ui.c_accent2 : g_ui.c_text_muted, alpha),

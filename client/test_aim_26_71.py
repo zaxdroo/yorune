@@ -93,7 +93,7 @@ static float fight(int helped) {
     return 100.0f * (float)hit / (float)all;
 }
 int main(void) {
-    g_dll = VirtualAlloc(0, 0x500000, 0x3000, 0x40); g_exe = VirtualAlloc(0, 0x1000, 0x3000, 4); *(void **)(g_dll + RVA_IAT_BADREAD) = (void *)IsBadReadPtr;
+    g_dll = VirtualAlloc(0, 0x600000, 0x3000, 0x40); g_exe = VirtualAlloc(0, 0x1000, 0x3000, 4); *(void **)(g_dll + RVA_IAT_BADREAD) = (void *)IsBadReadPtr;
     jump(g_dll + RVA_CAN_USE_KEYS, can_keys); jump(g_dll + RVA_IS_LEFT_DOWN, clicks); jump(g_dll + RVA_IS_VALID_TARGET, valid);
     for (int i = 0; i < 2; i++) { const char *n = i ? "minecraft:air" : "minecraft:stone"; uint8_t *l = legs[i]; int k = 0; for (; n[k]; k++) l[0x20 + k] = (uint8_t)n[k]; *(uint64_t *)(l + 0x30) = (uint64_t)k; *(uint64_t *)(l + 0x38) = 15; }
     *(void **)(stone + 0x68) = legs[0]; *(void **)(air + 0x68) = legs[1];

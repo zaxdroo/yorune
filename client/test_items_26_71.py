@@ -71,6 +71,10 @@ static void click(float x, float y, int right) { g_ui.mx = x; g_ui.my = y; if (r
 static void say(const char *what) { g_log[g_ln] = 0; printf("R\t%s\t%s\t%s\tpick=%d count=%d level=%d on=%d live=%d bad=%d\n", what, g_log, g_ui.save_toast, g_items.pick, g_items.count, g_items.level, im_chosen(), g_live, g_bad); g_ln = 0; g_log[0] = 0; g_ui.save_toast[0] = 0; }
 static void bag_clear(int full) { mem_zero(g_slot, sizeof(g_slot)); for (int i = 0; i < full; i++) { mem_copy(g_slot[i], g_list[7], 0x80); g_slot[i][0x22] = 5; } }
 static void search(const char *s) { str_copy(g_ui.search, MAX_SEARCH, s); g_ui.search_len = (int)str_len(s); frame(); }
+#ifndef SEED_PAGE
+static BuildFacts server_; static int server_got, server_rows;
+void *bots_build(int what, const void *more) { if (what == BD_ENCHANT) { server_got++; server_rows = ((const Enchants *)more)->n; } return &server_; }
+#endif
 int main(int argc, char **argv) {
     SetConsoleOutputCP(65001);
     g_base = VirtualAlloc(0, 0x600000, 0x3000, 0x40); g_game = VirtualAlloc(0, 0xF000000, 0x2000, 0x40);
@@ -118,6 +122,7 @@ int main(int argc, char **argv) {
     float by = 280 - 4 - 32 + 6;
     click(px, by, 0); say("ultimate"); g_items.pick = 4; g_items.count = 1; click(px, by + 16, 0); cgui_items_tick(0, 0); say("give ultimate");
     click(px + 90, by + 16, 0); bag_clear(5); cgui_items_tick(0, 0); say("enchant held"); bag_clear(2); g_items.wanted = IM_ENCHANT_HELD; cgui_items_tick(0, 0); say("empty hand");
+    bag_clear(5); server_.enchant = EN_DONE; server_got = 0; g_items.wanted = IM_ENCHANT_HELD; cgui_items_tick(0, 0); say("server does it"); printf("D\t%d\t%d\n", server_got, server_rows); server_.enchant = EN_BUSY; g_items.wanted = IM_ENCHANT_HELD; cgui_items_tick(0, 0); int again_ = g_items.wanted == IM_ENCHANT_HELD; server_.enchant = EN_EMPTY; cgui_items_tick(0, 0); say("server empty"); printf("D\t%d\t%d\n", again_, g_items.wanted); server_.enchant = EN_NO_WAY;
     click(px + 90, by, 0); say("clear");
     /* the list changes between the click and the tick */
     g_items.wanted = IM_GIVE; *(void **)(g_me + 0x640) = g_list + 1; cgui_items_tick(0, 0); say("list replaced"); frame(); say("new list"); *(void **)(g_me + 0x640) = g_list;
@@ -265,7 +270,8 @@ def main():
         check("an empty hand is left alone", log("empty hand") == "" and toast("empty hand") == "Hold an item first", R["empty hand"])
         check("Clear", "on=0 " in state("clear"), state("clear"))
         check("a replaced list cancels the click", log("list replaced") == "" and "pick=-1 " in state("new list"), (R["list replaced"], state("new list")))
-        check("scrolls both lists to the end", D[12][0] == 1 and D[12][1] > 150 and D[13] == (1,), D[12:])
+        check("scrolls both lists to the end", D[14][0] == 1 and D[14][1] > 150 and D[15] == (1,), D[14:])
+        check("in a world of your own the server enchants what you hold: nothing is changed on your side alone; while it is busy it is asked again", log("server does it") == "" and toast("server does it") == "Enchanted!" and D[12] == (1, 40) and D[13] == (1, 0) and toast("server empty") == "Hold an item first", (R["server does it"], D[12:14]))
         check("every stack made is freed, icons only between shapes, nothing outside its place", state("every size").endswith("live=0 bad=0") and "OUT" not in out, (state("every size"), [l for l in lines if l.startswith("OUT")][:5]))
         want, got = game.result(); check("the game's own code reads back all 42 enchantments", got == want, {k: (want.get(k), got.get(k)) for k in want if want.get(k) != got.get(k)})
         if len(sys.argv) > 1:

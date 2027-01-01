@@ -21,7 +21,7 @@ from test_fix_26_71 import BASE, GAME, World, check_that
 EXTRAS = BASE + 0x45C000
 check.Dll = functools.lru_cache(None)(check.Dll)          # every scene uses the same file: read it once
 NAMES = ["AutoTool", "Refill", "ToolSaver", "BlockInfo", "PlayerAlert", "LowHealth",
-         "Criticals", "WTap", "JumpReset", "TargetStrafe", "CrystalAura", "TargetHUD",
+         "Criticals", "WTap", "JumpReset", "TargetStrafe", "TargetHUD",
          "AutoWeapon", "KeepRange", "Juke", "HitTimer", "Speed", "LongJump", "AirStrafe", "FastFall", "Parkour", "FastSwim", "CameraNoClip"]
 TICK, ENABLE, DISABLE, ATTACK, DRAW, MOVE = 0x40, 0x58, 0x60, 0x68, 0x78, 0x88
 OWNERS, TYPES, GROUND, WATER, BLOCKS = 0x85B93800, 0x4F6BA419, 0xC29078A0, 0x78E89F39, 0xA2E26A5A
@@ -64,6 +64,8 @@ class Play(World):
         for quiet in (0xBCD0, 0xBEA0, 0xBEB0, 0xBE90, 0xBF10, 0x2E6E0, 0x2ECD0, 0x37930):
             s[BASE + quiet] = lambda: BASE + 0x1000
         s[BASE + 0x2E890] = lambda: self.count_vertex()
+        self.hooked, self.clock = {}, 1000000
+        s[BASE + 0x280500] = self.hook
         self.game_type, self.speeds, self.health_of, self.tag_of, self.others = 0, {}, {}, {}, []
 
         self.lp = self.actor(0.5, 0.5, lp=True)
@@ -153,6 +155,12 @@ class Play(World):
 
     def setting(self):
         self.settings.append((self.text(self.reg(UC_X86_REG_RDX)), self.text(self.reg(UC_X86_REG_R8))))
+        return 0
+
+    def hook(self):
+        """The client puts a function of its own in place of one of the game's: remember it, and give it a way back."""
+        what, by, way = self.reg(UC_X86_REG_RCX), self.reg(UC_X86_REG_RDX), self.reg(UC_X86_REG_R8)
+        self.hooked[what - GAME] = by; self.q(way, GAME + 0x9450)
         return 0
 
     def count_vertex(self):
@@ -335,7 +343,7 @@ def registering():
     check_that("every setting name and tip is short enough", w.settings and all(len(a) < 16 and len(b) < 16 for a, b in w.settings))
     for name in NAMES:
         table = w.u(w.mods[name])
-        inside = all(BASE <= w.u(table + 8 * i) < BASE + 0x4F0000 for i in range(40))
+        inside = all(BASE <= w.u(table + 8 * i) < BASE + 0x560000 for i in range(40))
         check_that(f"{name}: every function it answers exists", inside)
     for name in NAMES:                                                     # nothing around at all: must stay calm
         w.run(name), w.run(name, DRAW), w.run(name, ENABLE), w.run(name, DISABLE)
@@ -353,14 +361,14 @@ def bots():
     own = EXTRAS; EXTRAS = BASE + 0x468000       # how your own modules come before them is in test_own_26_71.py
     try: w = Play()
     finally: EXTRAS = own
-    both = ["XrayBot", "BaseFinder", "AimAssist"]
+    both = ["XrayBot", "BaseFinder", "AimAssist", "LagSwitch", "CrystalAura", "AutoCrystal"]
     check_that("they are added next to all the others", sorted(w.mods) == sorted(NAMES + both))
     keys = [n["key"] for n in w.nodes]
     check_that("none takes another module's place", len(set(keys)) == len(keys) and not set(w.dll.hashes) & set(keys))
     check_that("every setting name and tip is short enough", all(len(a) < 16 and len(b) < 16 for a, b in w.settings))
     for name in both:
         table = w.u(w.mods[name])
-        check_that(f"{name}: every function it answers exists", all(BASE <= w.u(table + 8 * i) < BASE + 0x4F0000 for i in range(40)))
+        check_that(f"{name}: every function it answers exists", all(BASE <= w.u(table + 8 * i) < BASE + 0x560000 for i in range(40)))
     for name in both: w.run(name, DISABLE)
     w.q(BASE + 0x3BA1D8, 0)
     for name in both: w.run(name), w.run(name, DRAW), w.run(name, 0x80), w.run(name, ENABLE), w.run(name, DISABLE)
@@ -679,9 +687,17 @@ def targetstrafe():
 
 
 def crystalaura():
+    """In the other block of modules, as it is in the client file. How it does against a server is tried in test_crystal_26_71.py."""
     print("CrystalAura")
+    global EXTRAS
+    own = EXTRAS; EXTRAS = BASE + 0x468000
+    try: crystals()
+    finally: EXTRAS = own
+
+
+def crystals():
     floor = {(x, 63, z): "stone" for x in range(-6, 8) for z in range(-6, 12)}
-    place = {**floor, (0, 63, 4): "obsidian", (3, 63, 1): "obsidian"}
+    place = {**floor, (0, 63, 3): "obsidian", (3, 63, 1): "obsidian"}
 
     def ready(blocks, hp=20.0):
         w = Play(blocks)
@@ -690,6 +706,16 @@ def crystalaura():
         w.slots[0] = w.item("minecraft:diamond_sword")[0]
         w.slots[4] = w.item("minecraft:end_crystal", 64)[0]
         w.set_health(w.lp, hp)
+        packet, table = w.alloc(0x200), w.alloc(0x20)
+        w.q(packet, table), w.q(table + 8, GAME + 0x94A0), w.stub(GAME + 0x94A0, lambda: 0x90)
+        game_tick = w.tick
+        def tick(module, times=1):                                          # the game tells the server where you look after every tick
+            for _ in range(times):
+                game_tick(module)
+                w.mu.mem_write(packet + 0x30, bytes(0x60))
+                w.call(w.u(w.u(w.mods[module]) + 0xD8), w.mods[module], packet)
+                w.view = w.floats(packet + 0x30, 2)
+        w.tick = tick
         return w
 
     w = ready(place)
@@ -697,13 +723,15 @@ def crystalaura():
     check_that("does nothing without a player to fight", not w.built and not w.hits)
     foe = w.someone(0.5, 5.5)
     w.tick("CrystalAura")
-    check_that("places on the obsidian by the target", [b[0] for b in w.built] == [(0, 63, 4)])
+    check_that("tells the server where it looks before it does anything", not w.built and w.view[0] > 20)
+    w.tick("CrystalAura")
+    check_that("places on the obsidian by the target", [b[0] for b in w.built] == [(0, 63, 3)])
     check_that("holding a crystal, then your sword again", w.built[0][1] == 4 and w.slot == 0 and w.packets == [4, 0])
     w.tick("CrystalAura", times=2)
     check_that("waits between actions", len(w.built) == 1)
-    crystal = w.someone(0.5, 4.5, kind=71, name="")
-    w.tick("CrystalAura")
-    check_that("then blows it up", w.hits == [crystal] and len(w.swings) == 1)
+    crystal = w.someone(0.5, 3.5, kind=71, name="")
+    w.tick("CrystalAura", times=2)
+    check_that("then blows it up", w.hits == [crystal] and len(w.swings) == 2)       # one swing for each
 
     w = ready(place)
     w.armor = 0
@@ -719,14 +747,14 @@ def crystalaura():
     w.someone(0.5, 5.5)
     w.tick("CrystalAura", times=4)
     check_that("needs obsidian or bedrock", not w.built)
-    w = ready({**place, (0, 64, 4): "stone"})
+    w = ready({**place, (0, 64, 3): "stone"})
     w.someone(0.5, 5.5)
-    w.tick("CrystalAura")
-    check_that("and room on top", (0, 63, 4) not in [b[0] for b in w.built])
+    w.tick("CrystalAura", times=4)
+    check_that("and room on top", (0, 63, 3) not in [b[0] for b in w.built])
     w = ready(place)
-    w.someone(0.5, 4.5)
-    w.tick("CrystalAura")
-    check_that("not where someone stands", (0, 63, 4) not in [b[0] for b in w.built])
+    w.someone(0.5, 3.5)
+    w.tick("CrystalAura", times=4)
+    check_that("not where someone stands", (0, 63, 3) not in [b[0] for b in w.built])
     w = ready(place)
     w.slots[4] = None
     w.someone(0.5, 5.5)

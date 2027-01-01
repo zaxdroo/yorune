@@ -16,11 +16,20 @@
 #define MC_AUTO_PLACE 0x169BC20u /*                            (most, std::string *area, place): shift-click */
 #define VT_SCREEN_EXIT 0x60u
 
-enum { MINING, TO_CHEST, FILLING, TO_SPOT, GO_BACK, DONE, TO_SITE };
+enum { MINING, TO_CHEST, FILLING, TO_SPOT, GO_BACK, DONE, TO_SITE, BUILDING };
 
 /* A structure picked on the menu's Seed page. It goes there also while XrayBot itself is off. */
-typedef struct { int32_t x, y, z, flat, loot, gentle; char name[28]; } SeedTrip;      /* flat: on the surface, wherever that is there; loot: empty the chests there; gentle: people live there, dig through nothing they built */
-static struct { int on, want, said; uint8_t *who; SeedTrip to; } g_site;              /* want: 1 = go, 2 = stop */
+typedef struct { int32_t x, y, z, flat, loot, gentle; char name[28]; int32_t shelter, anyway; } SeedTrip;      /* flat: on the surface, wherever that is there; loot: empty the chests there; gentle: people live there, dig through nothing they built */
+/* What the way takes, and what of that is there. short_of: 1 a pickaxe, 2 it lies in the bag, 3 it will break before that, 4 food. The same in seedmenu_26_71.h */
+typedef struct { int ready, sure, creative, dig, picks, in_bag, uses, hunger, food, hungry, minutes, short_of; } SeedNeeds;
+static struct {
+    int on, want, said;                                                       /* want: 1 = go, 2 = stop */
+    uint8_t *who;
+    SeedTrip to;
+    int stay, shut, since, moves, digs, walking, told, keys, why, hinted;     /* stay: 1 = there, closes itself in until you are back; 2 = until it has a pickaxe */
+    Cell spot, pit;
+    char hint[96];                                                            /* why the straight way does not go, found out when it failed */
+} g_site;
 static void bot_stop(void *self);
 
 /* What it does there: looks for chests, goes to each of them, and takes what is worth taking. */
@@ -48,7 +57,10 @@ static int is_on(void *self) {
     return (*(fn **)self)[0xC8 / 8](self);
 }
 
-static int working(void *self) { return is_on(self) || g_site.on; }
+static int working(void *self) { return is_on(self) || g_site.on || building(); }
+static void build_tick(uint8_t *self, uint8_t *lp, uint8_t *gm, Brain *b, float *box);
+static int bag_screen(uint8_t *lp, void *screen); static int store_screen(uint8_t *lp, void *screen);
+static int plan_placing(void);
 
 /* ---- a small file for the places ------------------------------------------------------------------------------------ */
 
@@ -117,7 +129,7 @@ static Cell spot_of(Cell c, uint8_t side) {
 static void pick_this(const int32_t *at, uint8_t side) {
     Cell c = {at[0], at[1], at[2]};
     char words[80];
-    if (!g_pick.on || !g_self) return;
+    if (!g_pick.on || !g_self || g_pick.on == 3) return;                      /* 3: a build is being put somewhere, build_26_71.h looks at the buttons itself */
     if (g_pick.on == 2) {
         if (!is_store(c)) { popup("XrayBot", "That is no chest, barrel or shulker box"); return; }
         g_place.chest = c; g_place.has_chest = 1;
@@ -147,10 +159,10 @@ static void pick_end(void) {
 
 /* Every tick, also while the bot is off. 1 = you are picking, so it does nothing itself. */
 static int pick_tick(uint8_t *self, uint8_t *lp, uint8_t *gm) {
-    int want = U8(self, XB_PICK_SPOT) ? 1 : U8(self, XB_PICK_CHEST) ? 2 : 0;
+    int want = plan_placing() ? 3 : U8(self, XB_PICK_SPOT) ? 1 : U8(self, XB_PICK_CHEST) ? 2 : 0;
     if (g_pick.on == 1 && U8(self, XB_PICK_CHEST)) { want = 2; U8(self, XB_PICK_SPOT) = 0; }      /* the other one was switched on */
     if (!want || !brain() || !blocks_open(lp, &g_blocks)) { g_pick.on = 0; pick_end(); return 0; }
-    if (g_pick.on != want) popup("XrayBot", want == 1 ? "Click the block where it should end up" : "Click the chest it should fill");
+    if (g_pick.on != want && want != 3) popup("XrayBot", want == 1 ? "Click the block where it should end up" : "Click the chest it should fill");
     g_pick.on = want;
     g_self = self;
     if (*(void ***)gm != g_pick.table + 1) {
@@ -172,7 +184,7 @@ static int pick_tick(uint8_t *self, uint8_t *lp, uint8_t *gm) {
 /* What the click would pick right now. 0 = nothing. */
 static int pick_aim(uint8_t *lp, Cell *c) {
     uint8_t *hit;
-    if (!g_pick.on || looking_at(lp, &hit) != 0) return 0;
+    if (!g_pick.on || g_pick.on == 3 || looking_at(lp, &hit) != 0) return 0;
     Cell at = {I32(hit, 0x20), I32(hit, 0x24), I32(hit, 0x28)};
     *c = g_pick.on == 1 ? spot_of(at, U8(hit, 0x1C)) : at;
     return g_pick.on == 1 || is_store(at) ? 1 : -1;
@@ -224,7 +236,7 @@ static void trip_mode(int mode) {
     g_trip.best_at = g_bot.now;
     g_trip.screen = -100;
     g_bot.has_target = g_bot.going = 0;
-    g_careful = mode == TO_SITE ? 1 + (g_site.to.gentle != 0) : mode == TO_CHEST || mode == TO_SPOT;
+    g_careful = mode == TO_SITE ? 1 + (g_site.to.gentle != 0) : mode == BUILDING ? 2 : mode == TO_CHEST || mode == TO_SPOT;
     g_bot.state = mode == MINING ? SEARCH : GO;
     if (g_brain) g_brain->steps = 0;
     if (mode == MINING) { scan_reset(); g_bot.finds = 0; }
@@ -236,6 +248,21 @@ static int ground_near(int x, int z) {
     return top <= y - 50 ? y : top + 1;
 }
 
+/* Over open land: a place about 32 blocks on, and not at the bottom of a ravine or a lake if its other side can be seen. */
+static Cell far_side(Cell me, float dx, float dz, float far) {
+    Cell best = me;
+    for (float d = 32.0f; d <= 56.0f; d += 4.0f) {
+        float k = far > d ? d / far : 1.0f;
+        Cell c = {me.x + (int)(dx * k), 0, me.z + (int)(dz * k)};
+        c.y = ground_near(c.x, c.z);
+        int under = look(c.x, c.y - 1, c.z)->kind;
+        if (d == 32.0f) best = c;
+        if (c.y > me.y - 14 && under != WATER && under != LAVA) return c;
+        if (k == 1.0f) break;
+    }
+    return best;
+}
+
 /* However far: in legs of what is loaded around it. near_by: 1 = beside it is enough, 2 = a chest: within reach. 1 = there, 0 = on the way, -1 = it cannot get there. */
 static int travel(uint8_t *lp, uint8_t *gm, Brain *b, float *box, Cell to, int near_by) {
     static const int8_t turns[8] = {0, 1, -1, 2, -2, 3, -3, 4};
@@ -243,8 +270,9 @@ static int travel(uint8_t *lp, uint8_t *gm, Brain *b, float *box, Cell to, int n
     Cell me = g_bot.me;
     int dx = to.x - me.x, dy = to.y - me.y, dz = to.z - me.z, flat = whole(dx) + whole(dz), r;
     g_home = to;
-    b->goal = near_by == 2 && !g_trip.leg ? to : b->goal;
-    if (near_by == 2) { int was = b->dig_goal; Cell old = b->goal; b->goal = to; b->dig_goal = 7; int is = (has(lp, MC_ON_GROUND) || is_ladder(me.x, me.y, me.z)) && is_goal(b, me.x, me.y, me.z); b->dig_goal = was; b->goal = old; if (is) return 1; }
+    b->goal = near_by >= 2 && !g_trip.leg ? to : b->goal;
+    if (near_by == 3) { Cell at = standing(box); if ((has(lp, MC_ON_GROUND) || has(lp, MC_IN_WATER)) && job_reach(to, at.x, at.y, at.z)) return 1; }      /* where the next block can be put from */
+    else if (near_by == 2) { int was = b->dig_goal; Cell old = b->goal; b->goal = to; b->dig_goal = 7; int is = (has(lp, MC_ON_GROUND) || is_ladder(me.x, me.y, me.z)) && is_goal(b, me.x, me.y, me.z); b->dig_goal = was; b->goal = old; if (is) return 1; }
     else if (near_by ? flat <= 1 && whole(dy) <= 1 : !flat && !dy && g_walk_done(box, to)) return 1;
     if (flat + whole(dy) < g_trip.best - 3) { g_trip.best = flat + whole(dy); g_trip.best_at = g_bot.now; g_trip.fails = g_trip.turn = 0; }
     else if (g_bot.now - g_trip.best_at > 3000) return -1;                   /* two and a half minutes and no closer */
@@ -259,14 +287,14 @@ static int travel(uint8_t *lp, uint8_t *gm, Brain *b, float *box, Cell to, int n
         ask_tools_again();
         b->goal_count = 0;
         g_trip.spent = 0;
-        if (whole(dx) <= 34 && whole(dz) <= 34 && whole(dy) <= 30 && g_trip.turn < 2) plan_begin(b, standing(box), to, near_by == 2 ? 7 : near_by ? 0 : 5);
+        if (whole(dx) <= 34 && whole(dz) <= 34 && whole(dy) <= 30 && g_trip.turn < 2) plan_begin(b, standing(box), to, near_by == 3 ? 8 : near_by == 2 ? 7 : near_by ? 0 : 5);
         else {
             float far = root((float)(dx * dx + dz * dz)), k = 1.0f;
             int way = far < 1.0f ? 0 : down((turn_of((float)dz, (float)dx) - 90.0f) / 45.0f + 0.5f) + turns[g_trip.turn & 7];
             if (far > 32.0f) k = 32.0f / far;
             Cell c = {me.x + (int)((float)dx * k), me.y + (int)((float)dy * k), me.z + (int)((float)dz * k)};
             if (g_trip.turn) { int l = g_trip.turn < 5 ? 22 : 14; c.x = me.x + side[way & 7][0] * l; c.z = me.z + side[way & 7][1] * l; c.y = me.y + (dy > 8 ? 8 : dy < -8 ? -8 : dy); }
-            if (g_trip.mode == TO_SITE && g_site.to.flat) c.y = ground_near(c.x, c.z);
+            if (g_trip.mode == TO_SITE && g_site.to.flat) { if (g_trip.turn) c.y = ground_near(c.x, c.z); else c = far_side(me, (float)dx, (float)dz, far); }
             plan_begin(b, standing(box), c, 6);
         }
         g_trip.leg = 1;
@@ -282,6 +310,7 @@ static int travel(uint8_t *lp, uint8_t *gm, Brain *b, float *box, Cell to, int n
         if (r < 0) {
             b->steps = g_trip.leg = 0;
             log_line("no way on from here, y ", me.y, ", tries another direction ", g_trip.turn + 1);
+            if (near_by == 3 && g_trip.turn && whole(dx) <= 34 && whole(dz) <= 34 && whole(dy) <= 30) { g_trip.turn = 0; return -1; }      /* it is right here: walking about does not help, something else comes first */
             if (++g_trip.turn > 7) { g_trip.turn = 0; if (++g_trip.fails > 3) return -1; }
             return 0;
         }
@@ -342,6 +371,8 @@ static void bot_screen(void *self, void *screen) {
     static const uint8_t most[3] = {27, 9, 36};
     uint8_t *lp = local_player();
     uint32_t get = ROOMY(MC_GET_SLOT), put = ROOMY(MC_AUTO_PLACE);
+    if (lp && lp == g_lp && building() && bag_screen(lp, screen)) return;
+    if (lp && blocks_open(lp, &g_blocks) && store_screen(lp, screen)) return;
     if (g_site.on && g_haul.phase == HAUL_TAKE && lp && lp == g_lp && get && put) { haul_screen(screen); return; }
     if (!is_on(self) || g_trip.mode != FILLING || !lp || lp != g_lp || !get || !put) return;
     if (g_bot.now - g_trip.screen > 10) { g_trip.beat = 6; g_trip.area = g_trip.at = 0; g_trip.was = in_bag(lp); count_loot(lp, g_trip.before); }      /* it has just opened: what is in it may still be on its way */
@@ -397,11 +428,9 @@ static void fill_chest(uint8_t *self, uint8_t *lp, uint8_t *gm, float *box) {
     if (off > 10.0f || g_bot.now < g_trip.next_click) return;
     if (++g_trip.clicks > 6) { popup("XrayBot", "The chest does not open"); after_chest(self, 0); return; }
     g_trip.next_click = g_bot.now + 30;
-    typedef uint64_t (*build_fn)(void *, const int32_t *, uint8_t, uint32_t, uint8_t);
     int32_t at[3] = {c.x, c.y, c.z};
     uint8_t side = g_bot.me.x > c.x ? 5 : g_bot.me.x < c.x ? 4 : g_bot.me.z > c.z ? 3 : g_bot.me.z < c.z ? 2 : 1;
-    (*(build_fn *)(*(uint8_t **)gm + ROOMY(VT_BUILD)))(gm, at, side, 0, 0);
-    (*(void (***)(void *, uint8_t, int))lp)[VT_SWING / 8](lp, 4, 0);
+    click_on(lp, gm, at, side, 0, 0);
 }
 
 /* It has what you wanted, or its bag is full. 0 = there is nowhere to go. */
@@ -417,13 +446,15 @@ static int trip_start(uint8_t *self, int full) {
 }
 
 static void site_end(uint8_t *self) {
-    g_site.on = g_surface = 0;
+    g_site.on = g_site.stay = g_site.shut = g_site.why = g_wish = g_surface = 0;
     g_haul.phase = HAUL_NOT;
+    g_cover.shut = 0;
     if (g_dig.on && g_lp) dig_stop(PTR(g_lp, OFF_GAME_MODE));
     if (is_on(self)) trip_mode(MINING);
     else bot_stop(self);
 }
 
+static void site_done(uint8_t *self);
 static void haul_new_way(int gentle) { trip_mode(TO_SITE); g_careful = gentle ? 2 : 0; g_haul.since = g_bot.now; }
 
 /* Looks through everything around it for chests, a part in each tick. 1 = done. */
@@ -456,7 +487,7 @@ static void haul_end(uint8_t *self) {
     popup("Seed", words);
     log_line("loot: chests seen ", g_haul.n, " opened ", g_haul.opened);
     log_line("  things taken ", g_haul.moved, " looked around times ", g_haul.looks);
-    site_end(self);
+    site_done(self);
 }
 
 static void haul_tick(uint8_t *self, uint8_t *lp, uint8_t *gm, Brain *b, float *box) {
@@ -514,11 +545,19 @@ static void haul_tick(uint8_t *self, uint8_t *lp, uint8_t *gm, Brain *b, float *
     if (open || off > 10.0f || g_bot.now < g_haul.next) return;
     if (++g_haul.clicks > 4) { log_line("a chest does not open, x ", c.x, " y ", c.y); return; }
     g_haul.next = g_bot.now + 25;
-    typedef uint64_t (*build_fn)(void *, const int32_t *, uint8_t, uint32_t, uint8_t);
     int32_t at[3] = {c.x, c.y, c.z};
     uint8_t side = g_bot.me.x > c.x ? 5 : g_bot.me.x < c.x ? 4 : g_bot.me.z > c.z ? 3 : g_bot.me.z < c.z ? 2 : 1;
-    (*(build_fn *)(*(uint8_t **)gm + ROOMY(VT_BUILD)))(gm, at, side, 0, 0);
-    (*(void (***)(void *, uint8_t, int))lp)[VT_SWING / 8](lp, 4, 0);
+    click_on(lp, gm, at, side, 0, 0);
+}
+
+#include "needs_26_71.h"
+
+/* Its last pickaxe is gone, and there is stone ahead? */
+static int pick_gone(uint8_t *lp) {
+    SeedNeeds n;
+    if (g_site.to.anyway || g_bot.now % 20 || g_dig.on || is_creative(lp) || pick_ready(lp)) return 0;
+    way_count(lp, &g_site.to, &n);
+    return n.dig > 8 ? n.dig : 0;
 }
 
 /* To a structure from the menu, and what is to do there. */
@@ -529,10 +568,43 @@ static void go_to_site(uint8_t *self, uint8_t *lp, uint8_t *gm, Brain *b, float 
     if (g_bot.now - g_site.said > 200) { g_site.said = g_bot.now; log_line(g_bot.status ? g_bot.status : "?", g_bot.me.y, " high, blocks to go ", dx + dz); log_line("  x ", g_bot.me.x, " z ", g_bot.me.z); }
     if (g_site.to.flat) to.y = dx < 48 && dz < 48 ? ground_near(to.x, to.z) : g_bot.me.y;
     int dy = whole(to.y - g_bot.me.y), r = dx <= 6 && dz <= 6 && (g_site.to.flat || dy <= 8) ? 1 : 0;
-    char words[64];
+    char words[96];
+    if (g_site.stay) { shelter_tick(self, lp, gm, b, box); return; }
     if (g_haul.phase) { haul_tick(self, lp, gm, b, box); return; }
+    if (g_site.why) {
+        int is = why_tick(b, box, words, sizeof words);
+        if (!is) return;
+        if (is == 2) {                                                        /* through hard blocks, one after the other */
+            log_line("a slow way through, steps ", b->steps, "", 0);
+            g_trip.leg = 2; g_trip.last = g_bot.now; g_trip.best_at = g_bot.now; g_trip.turn = g_trip.fails = 0;
+            g_bot.step = g_bot.stuck = 0; g_bot.near = 1e9f;
+            g_site.hinted = 0;
+            return;
+        }
+        append(g_site.hint, 0, sizeof g_site.hint, words);
+        log_line(words[0] ? words : "no straight way, whatever it had: height", g_bot.me.y, "", 0);
+        g_trip.leg = 0; g_trip.last = g_bot.now;                              /* now it looks for a way round */
+        return;
+    }
+    if (!g_site.hinted && (g_trip.turn || g_trip.fails > 3) && has(lp, MC_ON_GROUND) && !g_dig.on) {      /* the first time the straight way fails */
+        g_site.hinted = 1;
+        why_begin(b, box, 1);
+        return;
+    }
+    int left = pick_gone(lp);
+    if (left) {
+        int k = append(words, 0, sizeof words, "No pickaxe left: about ");
+        k = append_int(words, k, sizeof words, left);
+        append(words, k, sizeof words, " blocks are still to dig");
+        popup("Seed", words);
+        log_line("no pickaxe left, to dig ", left, "", 0);
+        if (g_dig.on) dig_stop(gm);
+        shelter_begin(2);
+        return;
+    }
     int at = append(g_bot.name, 0, sizeof g_bot.name, "to ");
     append(g_bot.name, at, sizeof g_bot.name, g_site.to.name);
+    if (!r && g_site.hint[0] && g_bot.now - g_trip.best_at > 900) { log_line("no way round either, x ", g_bot.me.x, " z ", g_bot.me.z); r = -1; dig_stop(gm); }      /* it knows what is missing: no use in wandering about */
     if (!r) r = travel(lp, gm, b, box, to, 1);
     if (!r) return;
     if (g_site.to.loot && (r > 0 || near_by)) {
@@ -544,9 +616,10 @@ static void go_to_site(uint8_t *self, uint8_t *lp, uint8_t *gm, Brain *b, float 
     }
     at = append(words, 0, sizeof words, r > 0 || near_by ? "You are there: " : "It cannot get to: ");
     append(words, at, sizeof words, g_site.to.name);
+    if (r < 0 && !near_by) append(words, 0, sizeof words, g_site.hint[0] ? g_site.hint : "It found no way there, and more blocks or a better pickaxe would not change that");
     popup("Seed", words);
     log_line("the way to a structure ends, there: ", r > 0, " blocks away ", dx + dz);
-    site_end(self);
+    site_done(self);
 }
 
 static void trip_tick(uint8_t *self, uint8_t *lp, uint8_t *gm, Brain *b, float *box) {
@@ -570,6 +643,9 @@ static void trip_tick(uint8_t *self, uint8_t *lp, uint8_t *gm, Brain *b, float *
         break;
     case TO_SITE:
         go_to_site(self, lp, gm, b, box);
+        break;
+    case BUILDING:
+        build_tick(self, lp, gm, b, box);
         break;
     case GO_BACK:
         append(g_bot.name, 0, sizeof g_bot.name, "back to work");

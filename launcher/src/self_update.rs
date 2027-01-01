@@ -255,6 +255,14 @@ fn unzip(zip: &[u8]) -> Option<Vec<(String, Vec<u8>)>> {
 
 /// Downloads a file with Windows' own HTTPS.
 pub(crate) fn get(url: &str, most: usize, progress: &dyn Fn(u64, Option<u64>)) -> Result<Vec<u8>, String> {
+    match request("YoruneLauncher", "GET", url, None, most, progress)? {
+        (200, data) => Ok(data),
+        (other, _) => Err(format!("the server answered {other}")),
+    }
+}
+
+/// Any request. `agent` is what the launcher calls itself there. Says what the server answered, and the text or file with it.
+pub(crate) fn request(agent: &str, method: &str, url: &str, header: Option<&str>, most: usize, progress: &dyn Fn(u64, Option<u64>)) -> Result<(u32, Vec<u8>), String> {
     #[cfg(feature = "shots")]
     let url = &std::env::var("YORUNE_TEST_SERVER").map_or(url.to_owned(), |s| format!("{s}/{}", url.rsplit('/').next().unwrap_or_default()));
     let (secure, rest) = match url.strip_prefix("https://") {
@@ -280,14 +288,19 @@ pub(crate) fn get(url: &str, most: usize, progress: &dyn Fn(u64, Option<u64>)) -
     let own = |h: *mut std::ffi::c_void, what: &str| if h.is_null() { Err(failed(what)) } else { Ok(Handle(h)) };
     unsafe {
         let none = std::ptr::null();
-        let session = own(WinHttpOpen(wide("YoruneLauncher").as_ptr(), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, none, none, 0), "internet")?;
+        let session = own(WinHttpOpen(wide(agent).as_ptr(), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, none, none, 0), "internet")?;
         WinHttpSetTimeouts(session.0, 8000, 8000, 15000, 20000);
         let site = own(WinHttpConnect(session.0, wide(host).as_ptr(), port, 0), "connecting")?;
         let flags = if secure { WINHTTP_FLAG_SECURE } else { 0 };
         let request = own(
-            WinHttpOpenRequest(site.0, wide("GET").as_ptr(), wide(&format!("/{path}")).as_ptr(), none, none, std::ptr::null(), flags),
+            WinHttpOpenRequest(site.0, wide(method).as_ptr(), wide(&format!("/{path}")).as_ptr(), none, none, std::ptr::null(), flags),
             "asking",
         )?;
+        if let Some(h) = header {
+            if WinHttpAddRequestHeaders(request.0, wide(h).as_ptr(), u32::MAX, WINHTTP_ADDREQ_FLAG_ADD) == 0 {
+                return Err(failed("asking"));
+            }
+        }
         if WinHttpSendRequest(request.0, none, 0, std::ptr::null(), 0, 0, 0) == 0 || WinHttpReceiveResponse(request.0, std::ptr::null_mut()) == 0 {
             return Err(failed("no answer"));
         }
@@ -296,10 +309,7 @@ pub(crate) fn get(url: &str, most: usize, progress: &dyn Fn(u64, Option<u64>)) -
             let ok = WinHttpQueryHeaders(request.0, what | WINHTTP_QUERY_FLAG_NUMBER, none, (&mut v as *mut u32).cast(), &mut size, std::ptr::null_mut());
             (ok != 0).then_some(v)
         };
-        match number(WINHTTP_QUERY_STATUS_CODE) {
-            Some(200) => {}
-            other => return Err(format!("the server answered {}", other.unwrap_or(0))),
-        }
+        let status = number(WINHTTP_QUERY_STATUS_CODE).unwrap_or(0);
         let all = number(WINHTTP_QUERY_CONTENT_LENGTH).map(u64::from);
         let mut out = Vec::new();
         let mut part = vec![0u8; 64 << 10];
@@ -320,7 +330,7 @@ pub(crate) fn get(url: &str, most: usize, progress: &dyn Fn(u64, Option<u64>)) -
         if all.is_some_and(|a| a != out.len() as u64) {
             return Err("the download stopped early".into());
         }
-        Ok(out)
+        Ok((status, out))
     }
 }
 

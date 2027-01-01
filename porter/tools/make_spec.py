@@ -44,6 +44,7 @@ TABLES = {"LocalPlayer": (0x10450F70, 246), "ClientInstance": (0x105DB3E0, 379),
           "PacketSender": (0x103E3E80, 11), "Inventory": (0x10417060, 55), "BlockSource": (0x10487740, 67), "Dimension": (0x1047C100, 45),
           "Item": (0x10403450, 131)}
 TABLES["SurvivalMode"] = (0x1046FC10, 20)
+TABLES["BlockType"] = (0x1070A5F0, 133)
 for name, sig in (("UiContext", 70), ("PackA", 64), ("PackB", 65)):
     if sig in sig_rva:
         t = lea_target(sig_rva[sig]); TABLES[name] = (t, min(table_len(t), 8 if name.startswith("Pack") else 500))
@@ -88,9 +89,9 @@ DIRECT = {0xBC4A90: ("alloc", "the game's memory allocator"), 0xBC4AD0: ("free",
           0x3279210: ("item_name", "the name of an item"), 0x32789F0: ("save_enchants", "saving an item's enchantments"),
           0x325FAF0: ("max_stack", "the biggest stack of an item"), 0x357F860: ("drop_slot", "throwing a stack out of the inventory"),
           0x32D6A70: ("hit_check", "how the server judges a hit"), 0x5131A70: ("shot_tick", "one step of an arrow's flight"), 0x53B36B0: ("shot_owner", "who shot an arrow"),
-          0xC9C96C0: ("move_check", "how the server judges where a player is"), 0x3A9F070: ("use_item", "using what is held, as the mouse button does"),
+          0xC9C96C0: ("move_check", "how the server judges where a player is"), 0x2091870: ("send_bag", "the server sending all of a player's bag"), 0x20FEBF0: ("open_bag", "what the inventory key does"), 0x5F96160: ("block_look", "what a block looks like"), 0x2B96420: ("send_bytes", "sending the bytes of a packet"), 0x3A9F070: ("use_item", "using what is held, as the mouse button does"),
           0x1675820: ("chest_slot", "what is in a place of an open chest's screen"), 0x169BC20: ("chest_place", "a shift-click in an open chest's screen")}
-LEFT_OUT = {"hit_check", "shot_tick", "shot_owner", "move_check", "use_item", "chest_slot", "chest_place"}          # a zero instead: then the client does without
+LEFT_OUT = {"send_bag", "hit_check", "shot_tick", "shot_owner", "move_check", "use_item", "chest_slot", "chest_place", "send_bytes", "open_bag", "block_look"}          # a zero instead: then the client does without
 code_ranges = [(n, *dll.secs[n]) for n in (".text", ".hbext", ".cgui")]
 for rva, (id, name) in DIRECT.items():
     want(f"game.{id}", name, "Address", rva)
@@ -158,6 +159,8 @@ for va, cls, number in ((0x1801B9B1A, "GameMode", -0x78), (0x1801C2D1C, "GameMod
     operand_site(va, abs(number), value(cls, "v" if number < 0 else "f", abs(number)))
 
 # ---- the movement keys of an actor (MoveInputComponent): how big they are in the game's store of them, and the flags at the end
+want("BlockState.f.f8", "how a block is saved", "Field", 0xF8, group="BlockState.f", evidence=[0x21ABE60])
+want("BlockState.f.128", "the number of a block's state", "Field", 0x128, group="BlockState.f", evidence=[0x8C41193])
 want("MoveInput.f.64", "size of an actor's movement keys", "Field", 0x64, group="MoveInput.f", size_of=0x018B1887)
 want("MoveInput.f.60", "movement flags", "Field", 0x60, group="MoveInput.f", evidence=[0x98D6FD1, 0xF29F8A4], **{"with": "MoveInput.f.64"})      # they are the last thing in it
 key = struct.pack("<I", 0x018B1887); n = 0
@@ -173,8 +176,10 @@ assert n == 22 and len(where["MoveInput.f.60"]) == 3, n
 C_FUNCTIONS = {}
 BLOBS = {"hitbox_bow_ext_26_71": ("build_hbext.sh", ".hbext", 0), "yorune_fix_26_71": ("build_fix.sh", ".hbext", 0xAD00),
          "yorune_extras_26_71": ("build_extras.sh", ".cgui", 0x34000), "clickgui_sidebar_26_71": ("build_menu.sh", ".cgui", 0),
-         "yorune_bots_26_71": ("build_bots.sh", ".cgui", 0x78000), "yorune_own_26_71": ("build_own.sh", ".cgui", 0x60000)}
+         "yorune_bots_26_71": ("build_bots.sh", ".cgui", 0xC8000), "yorune_own_26_71": ("build_own.sh", ".cgui", 0x60000)}
 C_VALUES = {   # name in the C code -> (class, kind)
+    "VT_BLOCK_VARIANT": ("BlockType", "v"), "VT_BLOCK_SIDE": ("BlockType", "v"), "VT_BLOCK_BOX": ("BlockType", "v"), "OFF_LEVEL_BLOCKS": ("Level", "f"), "OFF_BLOCKS_LIST": ("BlockPalette", "f"), "VT_UI_PICTURE": ("UiContext", "v"),
+    "VT_PLACED": ("BlockType", "v"), "VT_BUILD_STOP": ("GameMode", "v"), "OFF_BLOCK_TAG": ("BlockState", "f"), "OFF_BLOCK_NUMBER": ("BlockState", "f"),
     "OFF_LEVEL_DATA": ("Level", "f"), "OFF_LEVEL_VALUES": ("LevelData", "f"), "OFF_DIMENSION": ("Actor", "f"), "OFF_DIM_LOW": ("Dimension", "f"),
     "OFF_CI_GET_LP_VT": ("ClientInstance", "v"), "OFF_MG_SERVER_INST": ("MinecraftGame", "f"), "OFF_SI_MINECRAFT": ("ServerInstance", "f"),
     "OFF_MC_GAME_SESSION": ("Minecraft", "f"), "OFF_LEVEL_FETCH_VT": ("Level", "v"), "OFF_ACTOR_SV": ("Actor", "f"), "OFF_ACTOR_AABB": ("Actor", "f"),
@@ -185,8 +190,8 @@ C_VALUES = {   # name in the C code -> (class, kind)
     "OFF_MG_TEXTURES": ("MinecraftGame", "f"), "OFF_CI_MINECRAFT": ("ClientInstance", "f"), "OFF_LRP_ORIGIN": ("LevelRendererPlayer", "f"), "OFF_CI_SENDER": ("ClientInstance", "f"), "OFF_CI_GUI": ("ClientInstance", "f"),
     "VT_SWING": ("LocalPlayer", "v"), "VT_SPRINT": ("LocalPlayer", "v"), "VT_ARMOR": ("LocalPlayer", "v"),
     "VT_ATTACK": ("GameMode", "v"), "VT_USE_ITEM": ("GameMode", "v"), "VT_BUILD": ("GameMode", "v"), "VT_RELEASE": ("GameMode", "v"), "VT_GM_TICK": ("GameMode", "v"),
-    "MOVE_INPUT_SIZE": ("MoveInput", "f"), "VT_LEVEL_IS_CLIENT": ("Level", "v"), "AB_FLYING_KIND": ("LayeredAbilities", "f"), "AB_FLYING": ("LayeredAbilities", "f"), "AB_MAY_FLY_KIND": ("LayeredAbilities", "f"), "AB_MAY_FLY": ("LayeredAbilities", "f"), "AB_SPEED_KIND": ("LayeredAbilities", "f"), "AB_SPEED": ("LayeredAbilities", "f"), "OFF_PLAYER_CREATIVE": ("Player", "f"), "OFF_DIGGING": ("Player", "f"), "VT_DIG_START": ("GameMode", "v"), "VT_DIG_GO": ("GameMode", "v"), "VT_DIG_STOP": ("GameMode", "v"), "VT_ITEM_DAMAGE": ("Item", "v"), "OFF_MC_REGISTRY": ("Minecraft", "f"), "OFF_LEVEL_HIT": ("Level", "f")}
-ROOMY = {"VT_ATTACK", "VT_GM_TICK", "VT_BUILD", "VT_DIG_START", "VT_DIG_GO", "VT_DIG_STOP"}               # stored in four bytes although small
+    "MOVE_INPUT_SIZE": ("MoveInput", "f"), "VT_LEVEL_IS_CLIENT": ("Level", "v"), "AB_FLYING_KIND": ("LayeredAbilities", "f"), "AB_FLYING": ("LayeredAbilities", "f"), "AB_MAY_FLY_KIND": ("LayeredAbilities", "f"), "AB_MAY_FLY": ("LayeredAbilities", "f"), "AB_INSTANT_KIND": ("LayeredAbilities", "f"), "AB_INSTANT": ("LayeredAbilities", "f"), "AB_SPEED_KIND": ("LayeredAbilities", "f"), "AB_SPEED": ("LayeredAbilities", "f"), "OFF_PLAYER_CREATIVE": ("Player", "f"), "OFF_PLAYER_SKIN": ("Player", "f"), "OFF_PLAYER_NAME": ("Player", "f"), "OFF_DIGGING": ("Player", "f"), "VT_DIG_START": ("GameMode", "v"), "VT_DIG_GO": ("GameMode", "v"), "VT_DIG_STOP": ("GameMode", "v"), "VT_ITEM_DAMAGE": ("Item", "v"), "OFF_MC_REGISTRY": ("Minecraft", "f"), "OFF_LEVEL_HIT": ("Level", "f")}
+ROOMY = {"VT_BLOCK_BOX", "OFF_BLOCKS_LIST", "VT_BUILD_STOP", "VT_ATTACK", "VT_GM_TICK", "VT_BUILD", "VT_DIG_START", "VT_DIG_GO", "VT_DIG_STOP"}               # stored in four bytes although small
 def compile_blob(source, script, names=False):
     """names: remember where the functions are. Only for the real code: in a changed one they are elsewhere."""
     with tempfile.TemporaryDirectory() as t:
@@ -280,7 +285,7 @@ C_OWNER = [(r"^automace", "AutoMace"), (r"^sb_|^swordbot", "SwordBot"), (r"^auto
            (r"^strafe", "TargetStrafe"), (r"^crystal", "CrystalAura"), (r"^target", "TargetHUD"), (r"^fly_sp", "Fly"), (r"^freecam", "Freecam"), (r"^hitbox", "Hitbox"),
            (r"^weapon", "AutoWeapon"), (r"^keeprange", "KeepRange"), (r"^juke", "Juke"), (r"^hittimer", "HitTimer"), (r"^speed", "Speed"), (r"^longjump", "LongJump"),
            (r"^airstrafe", "AirStrafe"), (r"^fastfall", "FastFall"), (r"^parkour", "Parkour"), (r"^fastswim", "FastSwim"),
-           (r"^bot_|^dig|^follow|^defend|^plan_|^search_some|^pick_target|^explore", "XrayBot"), (r"^base_|^found|^next_chunk", "BaseFinder"), (r"^aim_", "AimAssist"),
+           (r"^would_be|^block_is|^tag_find|^click_find|^bots_build|^build_|^bag_|^job_|^cell_state|^quads|^place_tick|^fetch|^look|^sheet|^icon|^aimed|^picture_of|^make_way|^bag_row|^bag_worked|^bag_try|^lies_there|^refused_by|^bar_room|^hand|^stack_|^creative_find|^store|^climb|^covered|^count_bag|^plan_|^own_world|^stands_in|^read_me|^file_no", "Build menu"), (r"^bot_|^needs_|^way_count|^shelter|^picks_of|^why_|^click_on|^dig|^follow|^defend|^plan_|^search_some|^pick_target|^explore", "XrayBot"), (r"^base_|^found|^next_chunk", "BaseFinder"), (r"^aim_", "AimAssist"), (r"^lag_", "LagSwitch"), (r"^popper", "AutoCrystal"),
            (r"^im_|^render_items|^cgui_items", "Items menu"), (r"^bots_seed|^world_seed|^which_dimension", "Seed menu")]
 def owners(va):
     """(modules, is it part of the client itself)"""
@@ -342,6 +347,7 @@ assert not any(unused in t for t in dll.calls.values()) and struct.pack("<Q", un
 wants["sig.116"].update(core=False, modules=set())
 for id in LEFT_OUT: wants[f"game.{id}"].update(core=False, modules=set())        # Hitbox and Fly themselves go on without their server side
 wants["game.hit_check"]["needs"] = wants["game.move_check"]["needs"] = "Level.v.9e8"; wants["game.shot_tick"]["needs"] = "game.shot_owner"; wants["game.shot_owner"]["needs"] = "Level.v.9e8"; wants["Level.v.9e8"].update(core=False, modules=set())
+wants["game.send_bytes"]["modules"] = {"Blink"}              # LagSwitch is not there at all then
 wants["MoveInput.f.60"].update(core=False, modules={"Fly"})
 wants["WorldGenerator.v.188"].update(core=False, modules={"chat command 180252900"})      # .locate
 assert "chat command 180252900" in COMMANDS
@@ -359,6 +365,7 @@ for vt, name in sorted(dll.modules.items(), key=lambda x: x[1]):
 
 # the Items tab finds no player, and says so
 modules.append(dict(name="Items menu", off=[(dll.off(next(a for a, n in C_FUNCTIONS.items() if n == "im_player")), "31c0c3")]))
+modules.append(dict(name="Build menu", off=[(dll.off(next(a for a, n in C_FUNCTIONS.items() if n == "bots_build")), "31c0c3")]))
 modules.append(dict(name="Seed menu", off=[(dll.off(next(a for a, n in C_FUNCTIONS.items() if n == "bots_seed")), "31c0c3")]))
 
 # a hook on a class table's function: without its number the hook is left out, like one whose table was not found

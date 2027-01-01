@@ -396,6 +396,10 @@ CURRENT_NUMBERS = [
 # Null-safety guards & small ABI fixes:
 # (insn_va, expected_bytes_hex, replacement_bytes_hex, label)
 NULL_SAFETY_GUARDS = [
+    # Blink kept 128 bytes of each movement packet; they are longer now, and own other memory. LagSwitch holds the finished bytes
+    # for it instead (lagswitch_26_71.h), so the client's sender lets them pass.
+    (0x1800AE529, "e91101000090", "Blink: packets go on to where LagSwitch keeps them"),
+    (0x1800AE56C, "e91105000090", "Blink: nothing to keep while Freecam drops the movement"),
     # GameMode::attack is function 15: its place, 0x78, only just fits in one byte. Same instructions, with room to grow:
     # xchg r8,rax; push rdi; pop rcx; mov rdx,r14; mov rax,[rdi]; call [rax+0x78]
     (0x1801B9B10, "499057594c89f2488b07ff9078000000", "GameMode::attack call with a four byte place (AutoClicker)"),
@@ -1688,7 +1692,7 @@ def main():
         cgui_raw = f.read()
     assert OLD_NAME.upper() not in cgui_raw.upper(), "menu blob is out of date, run build_menu.sh"
     CGUI_VA = HBEXT_VA + HBEXT_SIZE  # 0x428000
-    CGUI_SIZE = 0xC8000              # the Seed tab at 0xA8000, the menu, the extra modules at 0x34000, signposts to the bots at 0x40000, your own modules at 0x60000, drawings for the menu at 0x70000 and the bots at 0x78000 (the build scripts check that they do not meet)
+    CGUI_SIZE = 0x138000              # the Seed tab at 0xA8000, the menu, the extra modules at 0x34000, signposts to the bots at 0x40000, your own modules at 0x60000, drawings for the menu at 0x70000 and the bots at 0xC8000 (the build scripts check that they do not meet)
     assert len(cgui_raw) <= CGUI_SIZE, f"clickgui_sidebar_26_71.bin too large: {len(cgui_raw)}"
     cgui_padded = bytearray(cgui_raw + b"\x00" * (CGUI_SIZE - len(cgui_raw)))
 
@@ -1701,11 +1705,11 @@ def main():
     cgui_padded[EXTRAS_OFF:EXTRAS_OFF + len(extras)] = extras
     # BaseFinder and XrayBot (yorune_bots_26_71.c, build_bots.sh)
     SEED_OFF = 0xA8000
-    BOTS_OFF, BOTS_SIGNS = 0x78000, 0x40000                                 # the bots outgrew their old place: what calls them there is sent on
+    BOTS_OFF, BOTS_SIGNS = 0xC8000, 0x40000                                 # the bots outgrew their old place: what calls them there is sent on
     with open(os.path.join(WORKSPACE, "yorune_bots_26_71.bin"), "rb") as f:
         bots = f.read()
     OWN_OFF = 0x60000
-    assert EXTRAS_OFF + len(extras) <= BOTS_SIGNS and BOTS_OFF + len(bots) <= SEED_OFF, "the bots do not fit"
+    assert EXTRAS_OFF + len(extras) <= BOTS_SIGNS and BOTS_OFF + len(bots) <= CGUI_SIZE, "the bots do not fit"
     for entry in (0, 8, 0x10):
         cgui_padded[BOTS_SIGNS + entry:BOTS_SIGNS + entry + 5] = b"\xE9" + struct.pack("<i", BOTS_OFF - BOTS_SIGNS - 5)
     cgui_padded[BOTS_OFF:BOTS_OFF + len(bots)] = bots
@@ -1716,12 +1720,12 @@ def main():
     assert OWN_OFF + len(own) <= ART_OFF, "your own modules do not fit"
     with open(os.path.join(WORKSPACE, "clickgui_sidebar_26_71_art.bin"), "rb") as f:
         art = f.read()
-    assert ART_OFF + len(art) <= BOTS_OFF, "the drawings do not fit"
+    assert ART_OFF + len(art) <= SEED_OFF, "the drawings do not fit"
     cgui_padded[ART_OFF:ART_OFF + len(art)] = art
     # the menu's Seed tab, and its words in all languages (seedmenu_26_71.h, build_menu.sh)
     with open(os.path.join(WORKSPACE, "clickgui_sidebar_26_71_seed.bin"), "rb") as f:
         seed = f.read()
-    assert SEED_OFF + len(seed) <= CGUI_SIZE, "the Seed tab does not fit"
+    assert SEED_OFF + len(seed) <= BOTS_OFF, "the Seed tab does not fit"
     cgui_padded[SEED_OFF:SEED_OFF + len(seed)] = seed
     cgui_padded[OWN_OFF:OWN_OFF + len(own)] = own
     reg_va = 0x1801EC773

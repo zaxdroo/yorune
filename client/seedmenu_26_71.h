@@ -26,17 +26,26 @@ typedef struct {
     void (*tip)(const char *);
     void (*toast)(const char *);
     int64_t (*now)(void);
+    /* for the Build page; any of them may be missing */
+    void (*item)(const char *name, float x, float y, float alpha);            /* the icon of an item, 16 wide */
+    int (*label)(const char *name, char *out, int cap);                       /* its name in your language */
+    void (*give)(const char *name, int count);
 } SeedUi;
+void build_page(SeedUi *u, float x, float y, float w, float h, float tsz, float alpha);
+void *bots_build(int what, const void *more);
 void seed_page(SeedUi *u, float x, float y, float w, float h, float tsz, float alpha);
 
 /* what the bot's part answers; the same as there */
-typedef struct { uint64_t seed; int has_seed, dim, x, y, z, going; char status[48]; } SeedFacts;
-typedef struct { int32_t x, y, z, flat, loot, gentle; char name[28]; } SeedGoal;
+/* what the way takes and what of that is there: trip_26_71.h, SeedNeeds. short_of: 1 a pickaxe, 2 it lies in the bag, 3 it will break before that, 4 food */
+typedef struct { int ready, sure, creative, dig, picks, in_bag, uses, hunger, food, hungry, minutes, short_of; } SeedWay;
+typedef struct { uint64_t seed; int has_seed, dim, x, y, z, going; char status[48]; SeedWay needs; } SeedFacts;
+typedef struct { int32_t x, y, z, flat, loot, gentle; char name[28]; int32_t shelter, anyway; } SeedGoal;
 void *bots_seed(int what, const void *more);
 
 #ifdef SEED_PAGE
 #include "seedmath_26_71.h"
 #include "structure_icons_26_71.h"
+#include "buildfacts_26_71.h"
 
 #define KEPT 14                                                               /* the nearest ones of each kind */
 #define ROW_L 17.0f
@@ -57,7 +66,7 @@ static const int8_t g_height[S_KINDS] = {127, 127, 127, 127, 127, 127, 127, 127,
 static struct {
     World *w;
     Holds holds;
-    int asked, dim, seen_dim, on_x, on_z, no_loot, has_pick;
+    int asked, dim, seen_dim, on_x, on_z, no_loot, no_walls, has_pick;
     uint32_t want[3];                                                        /* the kinds that are switched on, for each dimension */
     Hunt hunt[S_KINDS];
     Found pick;
@@ -198,15 +207,41 @@ static int place_of(char *out, int cap, const Found *f, int height) {
     return put_i(out, at, cap, f->z);
 }
 
-static void go_there(SeedUi *u, const Found *f) {
+static SeedGoal goal_of(const Found *f) {
     SeedGoal g;
     g.x = f->x; g.y = f->y; g.z = f->z;
     g.flat = g_height[f->kind] == 127;
     g.loot = !g_seed.no_loot;
     g.gentle = f->kind == S_VILLAGE || f->kind == S_OUTPOST || f->kind == S_CAMP;          /* doors instead of holes in the walls */
     put_s(g.name, 0, sizeof g.name, g_kind_name[f->kind]);
+    g.shelter = !g_seed.no_walls;
+    g.anyway = 0;
+    return g;
+}
+static void go_there(SeedUi *u, const Found *f, int anyway) {
+    SeedGoal g = goal_of(f);
+    g.anyway = anyway;
     bots_seed(1, &g);
     u->toast("On the way! Close the menu to watch");
+}
+
+/* What it still needs for that way, in one line. 1 = something is missing. */
+static int needs_text(SeedUi *u, const SeedWay *n, char *out, int cap) {
+    int at = 0;
+    out[0] = 0;
+    if (!n->ready) return 0;
+    if (n->short_of == 1) {
+        at = put_s(out, 0, cap, u->tr("Needs a pickaxe")); at = put_s(out, at, cap, ": ~"); at = put_i(out, at, cap, n->dig); at = put_s(out, at, cap, " "); put_s(out, at, cap, u->tr("blocks to dig"));
+    } else if (n->short_of == 2) put_s(out, 0, cap, u->tr("Put your pickaxe on the hotbar"));
+    else if (n->short_of == 3) {
+        at = put_s(out, 0, cap, u->tr("Pickaxe breaks on the way")); at = put_s(out, at, cap, ": "); at = put_i(out, at, cap, n->uses); at = put_s(out, at, cap, " / ~"); put_i(out, at, cap, n->dig);
+    } else if (n->short_of == 4) put_s(out, 0, cap, u->tr("Take food along: too hungry for that way"));
+    else {
+        at = put_s(out, 0, cap, u->tr("You have what it takes"));
+        if (n->dig && !n->creative) { at = put_s(out, at, cap, ", ~"); at = put_i(out, at, cap, n->dig); at = put_s(out, at, cap, " "); at = put_s(out, at, cap, u->tr("blocks to dig")); }
+        at = put_s(out, at, cap, ", ~"); at = put_i(out, at, cap, n->minutes); put_s(out, at, cap, " min");
+    }
+    return n->short_of != 0;
 }
 
 /* The kinds: click one to look for it, click again to leave it out. */
@@ -327,7 +362,7 @@ void seed_page(SeedUi *u, float x, float y, float w, float h, float tsz, float a
     }
 
     /* the two lists */
-    float top = ty + 18.0f, low = y + h - 34.0f, lw = w * 0.42f;
+    float top = ty + 18.0f, low = y + h - 44.0f, lw = w * 0.42f;
     if (lw < 96.0f) lw = 96.0f;
     if (lw > 176.0f) lw = 176.0f;
     kinds(u, x + pad, top, lw, low - top, tsz, alpha, &here);
@@ -337,14 +372,14 @@ void seed_page(SeedUi *u, float x, float y, float w, float h, float tsz, float a
     c = faded(u->line, alpha);
     u->rect(x + pad, low + 3.0f, x + w - pad, low + 4.0f, &c);
     float gw = w > 330.0f ? 84.0f : 72.0f, tw = w > 330.0f ? 58.0f : 44.0f, gy = low + 9.0f, room = w - pad * 2.0f - gw - tw - 33.0f;
-    char t[72];
+    char t[120];
     if (f->going) {
         c = faded(u->text, alpha);
         put_s(t, 0, sizeof t, u->tr("The bot is on its way"));
         u->say(x + pad + 2.0f, gy, room + tw + 24.0f, t, &c, tsz * 0.90f);
         c = faded(u->muted, alpha);
         u->say(x + pad + 2.0f, gy + 10.0f, room + tw + 24.0f, u->tr(f->status), &c, tsz * 0.78f);
-        if (u->button(x + w - pad - gw, gy + 1.0f, gw, 17.0f, "Stop", 0, tsz * 0.92f, y, y + h, alpha)) bots_seed(2, 0);
+        if (u->button(x + w - pad - gw, gy + 1.0f, gw, 27.0f, "Stop", 0, tsz * 0.92f, y, y + h, alpha)) bots_seed(2, 0);
         return;
     }
     if (!g_seed.has_pick) { middle_text(u, x, gy + 5.0f, w, "Click a place to go there", tsz * 0.88f, alpha); return; }
@@ -358,12 +393,24 @@ void seed_page(SeedUi *u, float x, float y, float w, float h, float tsz, float a
     place_of(t, sizeof t, p, 1);
     c = faded(u->muted, alpha);
     u->say(x + pad + 26.0f, gy + 10.0f, room, t, &c, tsz * 0.78f);
-    if (over(u, x + w - pad - gw - tw - 3.0f, gy + 1.0f, tw, 17.0f)) u->tip("Empties the chests there into your bag");
-    if (u->button(x + w - pad - gw - tw - 3.0f, gy + 1.0f, tw, 17.0f, "Take loot", !g_seed.no_loot, tsz * 0.80f, y, y + h, alpha)) g_seed.no_loot ^= 1;
+    if (over(u, x + w - pad - gw - tw - 3.0f, gy + 1.0f, tw, 13.0f)) u->tip("Empties the chests there into your bag");
+    if (u->button(x + w - pad - gw - tw - 3.0f, gy + 1.0f, tw, 13.0f, "Take loot", !g_seed.no_loot, tsz * 0.78f, y, y + h, alpha)) g_seed.no_loot ^= 1;
+    if (over(u, x + w - pad - gw - tw - 3.0f, gy + 15.0f, tw, 13.0f)) u->tip("When it is there it walls itself in, so nothing can kill you while you are away");
+    if (u->button(x + w - pad - gw - tw - 3.0f, gy + 15.0f, tw, 13.0f, "Wall in", !g_seed.no_walls, tsz * 0.78f, y, y + h, alpha)) g_seed.no_walls ^= 1;
+    int missing = 0;
+    if (f->dim < 0 || f->dim == g_seed.dim) {                                 /* what it takes: counted in the world, by the bot's part */
+        SeedGoal g = goal_of(p);
+        bots_seed(4, &g);
+        missing = needs_text(u, &f->needs, t, sizeof t);
+        SeedColor red = {0.86f, 0.22f, 0.22f, alpha};
+        u->say(x + pad + 26.0f, gy + 19.5f, room, t, missing ? &red : &c, tsz * 0.78f);
+        if (t[0] && over(u, x + pad + 26.0f, gy + 18.0f, room, 11.0f)) u->tip(f->needs.sure ? "Counted in the blocks on the way there" : "Part of the way is not loaded yet: that part is estimated from the rest");
+    }
     if (f->dim >= 0 && f->dim != g_seed.dim) {
         static const char go[3][20] = {"In the Overworld", "In the Nether", "In the End"};
-        u->button(x + w - pad - gw, gy + 1.0f, gw, 17.0f, go[g_seed.dim], 0, tsz * 0.84f, y, y + h, alpha * 0.5f);
-    } else if (u->button(x + w - pad - gw, gy + 1.0f, gw, 17.0f, "Take me there", 1, tsz * 0.92f, y, y + h, alpha)) go_there(u, p);
+        u->button(x + w - pad - gw, gy + 1.0f, gw, 27.0f, go[g_seed.dim], 0, tsz * 0.84f, y, y + h, alpha * 0.5f);
+    } else if (u->button(x + w - pad - gw, gy + 1.0f, gw, 27.0f, missing ? "Go anyway" : "Take me there", !missing, tsz * 0.92f, y, y + h, alpha)) go_there(u, p, missing);
 }
+#include "buildmenu_26_71.h"
 #endif
 #endif

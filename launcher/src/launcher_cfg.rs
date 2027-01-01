@@ -56,6 +56,13 @@ pub struct LauncherConfig {
     pub own_modules: bool,
     pub editor_size: u8, // 0 = small, 1 = normal, 2 = big
     pub editor_help: bool,
+
+    /// Shows how many play with Yorune right now, and counts you in while you do.
+    pub live_players: bool,
+    /// Your character on the Play page, in place of her.
+    pub show_character: bool,
+    /// One of your own skins; empty = the one you wear in the game.
+    pub shown_skin: String,
 }
 
 impl Default for LauncherConfig {
@@ -125,6 +132,9 @@ impl Default for LauncherConfig {
             own_modules: true,
             editor_size: 1,
             editor_help: true,
+            live_players: true,
+            show_character: true,
+            shown_skin: String::new(),
         }
     }
 }

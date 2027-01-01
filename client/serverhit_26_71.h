@@ -38,6 +38,8 @@ static int64_t unique_id(uint8_t *actor) {
 }
 
 /* The player on this computer, as the server knows them: both copies have the same number. */
+/* Every tick, in your own thread: the next world may put you at the same address with another number, and the old number may be a friend's there. */
+static void me_tick(uint8_t *lp) { int64_t id = unique_id(lp); if (id) { g_srv.my_id = id; g_srv.me = lp; } }
 static int is_me(uint8_t *player) {
     uint8_t *lp = PTR(dll_base(), RVA_LOCAL_PLAYER);
     if (!lp || !player || player == lp) return 0;

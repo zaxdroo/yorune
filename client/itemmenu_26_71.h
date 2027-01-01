@@ -11,6 +11,7 @@
 #define IM_CELL            20.0f
 #define IM_ROW             12.0f
 #define IM_LAYER           90
+#define IM_GIFTS           64
 #define IM_TOP_LEVEL       32767     /* the game saves levels in two bytes */
 
 enum { IM_IDLE, IM_GIVE, IM_ENCHANT_HELD };
@@ -42,6 +43,8 @@ static struct {
     char     typed[6];
     uint8_t  typing, wanted, ready;
     float    scroll, scroll_to, below, below_to;
+    struct { int at, count; } gift[IM_GIFTS];      /* the Build page asked for these */
+    int      gifts;
 } g_items;
 
 static uint8_t g_item_box[0x140] __attribute__((aligned(16)));    /* an ItemStack, and at +0xBC whether it shines */
@@ -152,10 +155,19 @@ static const char *im_give(uint8_t *manager, void *bag) {
     return given ? (left > 0 ? "Inventory full" : "Given!") : "Inventory full";
 }
 
+#include "buildfacts_26_71.h"
+void *bots_build(int what, const void *more);
 static const char *im_enchant_held(uint8_t *manager, uint8_t *supplies, void *bag) {
     int at = *(int32_t *)(supplies + 0x10);
     uint8_t *held = ((uint8_t *(*)(void *, int))(*(void ***)bag)[0x38 / 8])(bag, at);
     if (!held || !im_item(held) || !held[0x22]) return "Hold an item first";
+    Enchants e;                                                                       /* in a world of one's own the server writes it: then it is real for everybody */
+    e.n = 0;
+    for (int i = 0; i < IM_KINDS && e.n < 48; i++) if (g_items.on[i]) { e.row[e.n][0] = g_enchants[i].id; e.row[e.n++][1] = g_items.on[i]; }
+    const BuildFacts *f = (const BuildFacts *)bots_build(BD_ENCHANT, &e);
+    if (f && f->enchant == EN_BUSY) { g_items.wanted = IM_ENCHANT_HELD; return "Enchanted!"; }
+    if (f && f->enchant == EN_EMPTY) return "Hold an item first";
+    if (f && f->enchant == EN_DONE) return "Enchanted!";
     im_report(manager, 0, at, held, (void *)0);
     im_report(manager, IM_FROM_NOWHERE, 0, (void *)0, held);
     im_enchant(held);
@@ -164,20 +176,36 @@ static const char *im_enchant_held(uint8_t *manager, uint8_t *supplies, void *ba
     return "Enchanted!";
 }
 
+/* What the Build page asked for: one kind after the other, a stack at a time. */
+static void im_gifts(uint8_t *manager, void *bag) {
+    int pick = g_items.pick, count = g_items.count, got = 0, full = 0;
+    uint16_t on[IM_KINDS];
+    for (int i = 0; i < IM_KINDS; i++) { on[i] = g_items.on[i]; g_items.on[i] = 0; }
+    for (int i = 0; i < g_items.gifts && !full; i++) {
+        g_items.pick = g_items.gift[i].at; g_items.count = g_items.gift[i].count;
+        const char *said = im_give(manager, bag);
+        got += str_cmp_ci(said, "Given!") == 0;
+        full = str_cmp_ci(said, "Inventory full") == 0;
+    }
+    for (int i = 0; i < IM_KINDS; i++) g_items.on[i] = on[i];
+    g_items.pick = pick; g_items.count = count; g_items.gifts = 0;
+    toast_set(full ? "Your bag is full: build a part, then get the rest" : got ? "Given!" : "Inventory full");
+}
+
 /* The menu module's tick (its slot was empty). It runs while the menu is open. */
 void cgui_items_tick(void *self, void *game_mode) {
     (void)self; (void)game_mode;
     uint8_t what = g_items.wanted;
-    if (!what) return;
+    if (!what && !g_items.gifts) return;
     g_items.wanted = IM_IDLE;
     uint8_t *me = im_player();
-    if (!me) return;
-    if (!im_own_world()) { toast_set("Only in your own worlds"); return; }
-    if (*(const uint8_t **)(me + OFF_PLAYER_CREATIVE) != g_items.list) return;        /* the list was replaced since the click */
+    if (!me || !im_own_world()) { g_items.gifts = 0; if (me) toast_set("Only in your own worlds"); return; }
+    if (*(const uint8_t **)(me + OFF_PLAYER_CREATIVE) != g_items.list) { g_items.gifts = 0; return; }        /* the list was replaced since the click */
     uint8_t *supplies = ((uint8_t *(*)(void *))(g_ui.base + RVA_GET_SUPPLIES))(me);
     uint8_t *manager = ((uint8_t *(*)(void *))(g_ui.base + RVA_GET_TRANSACTIONS))(me);
     void *bag = supplies ? *(void **)(supplies + 0xB8) : (void *)0;
-    if (!bag || !manager) return;
+    if (!bag || !manager) { g_items.gifts = 0; return; }
+    if (g_items.gifts) { im_gifts(manager, bag); if (!what) return; }
     toast_set(what == IM_GIVE ? im_give(manager, bag) : im_enchant_held(manager, supplies, bag));
 }
 

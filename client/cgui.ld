@@ -8,7 +8,8 @@ dll_orig_render_screen = 0x1803b8450;
 dll_nineslice_hook   = 0x180058830;
 dll_popups_done      = 0x180055038;
 dll_popups_resume    = 0x1800543c4;
-bots_seed            = 0x1804A0018;      /* yorune_bots_26_71.c, its fourth entry */
+bots_seed            = 0x1804F0018;      /* yorune_bots_26_71.c, its fourth entry */
+bots_build           = 0x1804F0020;      /* ... and its fifth */
 SECTIONS
 {
     . = 0x180428000;

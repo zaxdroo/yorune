@@ -296,6 +296,10 @@ impl LauncherApp {
                         }
                     });
                     ui.add_space(10.0);
+                    section_label(ui, pal, "LIVE PLAYERS");
+                    ui.add_space(2.0);
+                    row(ui, pal, w, "How many play with Yorune right now", "Counts you in while you play. No name and no account, only \"one more\"", &mut |ui| save |= toggle(ui, pal, &mut cfg.live_players));
+                    ui.add_space(10.0);
                     section_label(ui, pal, "UPDATES");
                     ui.add_space(2.0);
                     row(ui, pal, w, "New versions of the launcher", "Look for new versions while the launcher is open", &mut |ui| save |= toggle(ui, pal, &mut cfg.check_updates));

@@ -77,7 +77,7 @@ class Game:
 
 def load_machine(dll, game):
     mu = Uc(UC_ARCH_X86, UC_MODE_64)
-    mu.mem_map(BASE, 0x500000)
+    mu.mem_map(BASE, 0x600000)
     for vsize, vaddr, rsize, raw in dll.secs.values():
         mu.mem_write(BASE + vaddr, dll.d[raw:raw + min(rsize, vsize)])
     mu.mem_map(game.base, (game.size + 0xFFFF) & ~0xFFFF)
@@ -245,7 +245,7 @@ class PathRunner:
             self.pending = None
 
     def on_read(self, mu, access, address, size, value, _):
-        if BASE <= self.pc < BASE + 0x500000:
+        if BASE <= self.pc < BASE + 0x600000:
             self.reads.setdefault((address - self.game.base, size), self.func)
 
     def decode(self, address):

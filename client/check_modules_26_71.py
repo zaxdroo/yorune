@@ -152,7 +152,7 @@ class Dll:
     def _module_names(self):
         """Run each vtable's name getter (slot 1) in an emulator; the strings are scrambled in the file."""
         emu = Uc(UC_ARCH_X86, UC_MODE_64)
-        emu.mem_map(BASE, 0x500000)
+        emu.mem_map(BASE, 0x600000)
         for vsize, vaddr, rsize, raw in self.secs.values():
             emu.mem_write(BASE + vaddr, self.d[raw:raw + min(rsize, vsize)])
         emu.mem_map(0x10000, 0x100000)

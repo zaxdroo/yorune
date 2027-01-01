@@ -34,7 +34,7 @@ while True:
             if x.operands and x.reg_name(x.operands[0].reg if x.operands[0].type == 1 else 0) in ("r8d", "r8"):
                 cat = 0 if x.mnemonic == "xor" else (x.operands[1].imm if x.operands[1].type == 2 else x.op_str); break
         # run up to the call to see the description text
-        emu = Uc(UC_ARCH_X86, UC_MODE_64); emu.mem_map(BASE, 0x500000)
+        emu = Uc(UC_ARCH_X86, UC_MODE_64); emu.mem_map(BASE, 0x600000)
         for a, b, r, w in d.secs.values(): emu.mem_write(BASE + b, d.d[w:w + min(r, a)])
         emu.mem_map(0x10000, 0x200000); emu.mem_map(0x400000, 0x400000); heap = [0x500000]
         emu.mem_map(0, 0x10000)

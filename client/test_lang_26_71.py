@@ -15,6 +15,7 @@ ROOT = Path(__file__).resolve().parent
 
 HARNESS = r'''
 #include "clickgui_sidebar_26_71.c"
+void *bots_build(int what, const void *more) { (void)what; (void)more; return 0; }
 #include <stddef.h>
 int printf(const char *, ...);
 __declspec(dllimport) void *__stdcall VirtualAlloc(void *, unsigned long long, unsigned long, unsigned long);

@@ -107,7 +107,7 @@ static int own_size(Act *a) { return a->box[3] - a->box[0] < a->box[6] + 0.001f 
 static int all_real(void) { int ok = 1; for (int i = 0; i < own_s.n; i++) ok &= own_size(((Act **)own_s.data)[i]); return ok; }
 static void fly(float x, float y, float z, float vx, float vy, float vz) { place(&arrow, x, y, z); arrow.state[6] = vx; arrow.state[7] = vy; arrow.state[8] = vz; det_shot(arrow.raw, arrow.raw, 0, 0); }
 int main(void) {
-    g_dll = VirtualAlloc(0, 0x500000, 0x3000, 0x40); g_exe = VirtualAlloc(0, 0x6000000, 0x3000, 0x40);
+    g_dll = VirtualAlloc(0, 0x600000, 0x3000, 0x40); g_exe = VirtualAlloc(0, 0x6000000, 0x3000, 0x40);
     *(void **)(g_dll + RVA_IAT_BADREAD) = (void *)IsBadReadPtr; *(uint32_t *)(g_exe + 0x3C) = 0x100; *(uint32_t *)(g_exe + 0x150) = 0x6000000;
     jump(g_dll + RVA_HOOK_CREATE, fake_hook); jump(g_dll + RVA_REG_BOOL, fake_reg); jump(g_exe + MC_SHOT_OWNER, owner_of);
     lvlvt[VT_LEVEL_IS_CLIENT / 8] = (void *)is_client; *(void **)lvl_c = *(void **)lvl_s = lvlvt; lvl_c[0x238] = 1;

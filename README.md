@@ -10,7 +10,8 @@ Yorune is a free client for Minecraft Bedrock 26.71 on Windows, with its own lau
 2. Open `YoruneLauncher.exe` and press **Launch**.
 3. In a world, press **Insert** to open the menu. You can also change your modules on the launcher's Modules page, even while you play.
 4. The menu's Seed tab lists the structures near you. Pick one and press **Take me there**.
-5. The Tab UI at the top left works with the arrow keys: up and down to choose, right to open or switch, hold right for a module's settings, left to go back.
+5. The Build tab puts up ready builds or your own files (`.mcstructure`, `.schem`, `.litematic`, `.nbt`). Place the preview, then press **Build it**.
+6. The Tab UI at the top left works with the arrow keys: up and down to choose, right to open or switch, hold right for a module's settings, left to go back.
 
 Many modules are cheats and can get you banned on public servers. Use them in your own worlds, or where the server allows them.
 
@@ -54,7 +55,7 @@ bash build.sh
 
 ## How the updater works
 
-Every Minecraft update moves the code and data the client uses. `client/Yorune_26_71.dll` carries a list of the 281 values it needs, with fingerprints of the game functions around them. The launcher looks for those functions in the installed game and reads the new numbers out of them. Several clues have to agree. What it can't find is switched off, and if something the whole client needs is missing, it makes nothing.
+Every Minecraft update moves the code and data the client uses. `client/Yorune_26_71.dll` carries a list of the 298 values it needs, with fingerprints of the game functions around them. The launcher looks for those functions in the installed game and reads the new numbers out of them. Several clues have to agree. What it can't find is switched off, and if something the whole client needs is missing, it makes nothing.
 
 On scrambled copies of 26.71 it gave no wrong values. Between two real versions of Mojang's server program (1.26.71 and the 1.27 preview), 3 of 6,000 answers were wrong with the most helpful clue, text, switched off. It hasn't been tried in a real newer game yet. `bash porter/test.sh` repeats that test.
 
@@ -67,6 +68,13 @@ cd client
 python test_extras_26_71.py      # AutoTool, Criticals, TargetHUD and the other added modules
 python test_bots_26_71.py        # XrayBot, BaseFinder and the trips to structures, played in small made-up worlds
 python test_seed_26_71.py        # the Seed tab: where structures are, the list, every click
+python test_build_26_71.py       # the Build tab's bot: ready builds, redstone, chests, Creative, trees in the way
+python test_buildpage_26_71.py   # the Build tab itself, every click
+python test_buildlook_26_71.py   # the preview and its block textures
+python test_trip_26_71.py        # what a trip to a structure takes, and the shelter at its end
+python test_sidebar_26_71.py     # the menu's list of tabs
+python test_crystal_26_71.py     # AutoCrystal and CrystalAura
+python test_lag_26_71.py         # LagSwitch and Blink
 python test_own_26_71.py         # the modules you write yourself
 python test_items_26_71.py       # the item menu
 python test_tab_26_71.py         # the Tab UI: arrow keys, settings, every look and language
@@ -90,5 +98,7 @@ python deep_checks_26_71.py      # looks for outdated addresses (needs Minecraft
 [CC BY-NC 4.0](LICENSE): share it and change it with credit, but don't sell it. `decompiler/engine` is Ghidra's and uses Apache 2.0; `decompiler/zlib` uses the zlib licence. Credits are in [CREDITS.md](CREDITS.md).
 
 The launcher's news come from the public feed of Mojang's own launcher when it runs. None of it is stored here.
+
+The number of people playing comes from [Abacus](https://abacus.jsn.cam), a free public counter. While you play, the launcher tells it "one more" every five minutes, without a name or an account. The switch is under Settings, News and updates; the code is `launcher/src/live.rs`.
 
 Not affiliated with Mojang or Microsoft.

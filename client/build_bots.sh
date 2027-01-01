@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# Compiles yorune_bots_26_71.c into the flat blob that patch_yorune_26_71.py places at .cgui + 0x78000.
+# Compiles yorune_bots_26_71.c into the flat blob that patch_yorune_26_71.py places at .cgui + 0xC8000.
 set -e
 cd "$(dirname "$0")"
 t=$(mktemp -d)
-printf '%s\n' 'ENTRY(bots_entry_table)' 'SECTIONS {' '  . = 0x1804A0000;' \
+printf '%s\n' 'ENTRY(bots_entry_table)' 'SECTIONS {' '  . = 0x1804F0000;' \
   '  .text : { *(.text.entry) *(.text*) *(.rodata*) *(.rdata) *(.data*) *(.bss*) *(COMMON) }' \
-  '  _bots_end = .;' '  ASSERT(_bots_end <= 0x1804D0000, "the bots do not fit")' '  /DISCARD/ : { *(.pdata*) *(.xdata*) *(.eh_frame*) *(.comment*) *(.rdata$zzz*) *(.reloc*) } }' > "$t/bots.ld"
+  '  _bots_end = .;' '  ASSERT(_bots_end <= 0x180560000, "the bots do not fit")' '  /DISCARD/ : { *(.pdata*) *(.xdata*) *(.eh_frame*) *(.comment*) *(.rdata$zzz*) *(.reloc*) } }' > "$t/bots.ld"
 gcc -Os -ffreestanding -fno-builtin -fno-tree-loop-distribute-patterns -fno-stack-protector -fno-exceptions \
     -fno-jump-tables -fno-ident -fno-asynchronous-unwind-tables -fno-unwind-tables -mno-stack-arg-probe -Wall -Wno-unused-function \
     -c yorune_bots_26_71.c -o "$t/bots.o"

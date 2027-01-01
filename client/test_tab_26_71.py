@@ -14,6 +14,7 @@ LEFT, UP, RIGHT, DOWN, HELD = 0x25, 0x26, 0x27, 0x28, 320
 HARNESS = r'''
 #define TEST_BASE g_base
 #include "clickgui_sidebar_26_71.c"
+void *bots_build(int what, const void *more) { (void)what; (void)more; return 0; }
 int printf(const char *, ...); int scanf(const char *, ...); int strcmp(const char *, const char *); void *calloc(unsigned long long, unsigned long long);
 __declspec(dllimport) void *__stdcall VirtualAlloc(void *, unsigned long long, unsigned long, unsigned long);
 __declspec(dllimport) int __stdcall SetConsoleOutputCP(unsigned int);

@@ -5,12 +5,12 @@
  * XrayBot finds the blocks you picked, plans a way to them that never opens a block next to lava, walks and digs there,
  * and defends itself. It looks where it works without turning your camera.
  *
- * Built by build_bots.sh into a flat blob that patch_yorune_26_71.py places at .cgui + 0x78000. (+ 0x40000 has signposts to here.) No imports, no relocations.
+ * Built by build_bots.sh into a flat blob that patch_yorune_26_71.py places at .cgui + 0xC8000. (+ 0x40000 has signposts to here.) No imports, no relocations.
  * Setting names and tooltips stay within 15 letters: the client may free longer ones.
  */
 #include <stdint.h>
 
-#define BOTS_RVA             0x4A0000u
+#define BOTS_RVA             0x4F0000u
 #define MY_RVA               BOTS_RVA
 #define MY_ENTRY             "bots_entry_table"
 
@@ -18,13 +18,15 @@ void bots_register(void *manager);
 void turn_camera(uint8_t *lp, const float *by);
 int camera_angles(uint8_t *lp, float *out);
 void *bots_seed(int what, const void *more);
+void *bots_build(int what, const void *more);
 
 __attribute__((naked, section(".text.entry")))
 void bots_entry_table(void) {
     __asm__(".p2align 3\n jmp bots_register\n"
             ".p2align 3\n jmp turn_camera\n"                   /* +0x08: also what applyTurnDelta leads to */
             ".p2align 3\n jmp camera_angles\n"                 /* +0x10 */
-            ".p2align 3\n jmp bots_seed\n");                   /* +0x18: for the Seed page of the menu */
+            ".p2align 3\n jmp bots_seed\n"                    /* +0x18: for the Seed page of the menu */
+            ".p2align 3\n jmp bots_build\n");                  /* +0x20: for the Build page */
 }
 
 #include "yorune_shared_26_71.h"
@@ -44,6 +46,20 @@ void bots_entry_table(void) {
 #define HASH_HEAD_TURN       0xBABE7211u
 #define VT_DIG_START         0x08u       /* GameMode: (position, face, bool *done) */
 #define VT_DIG_GO            0x18u       /*           (position, face, player position, bool *done) */
+#define VT_BUILD_STOP        0x40u       /*           (): the click is over. Without it the game takes the spot of the click before */
+#define VT_PLACED            0x280u      /* a block's type: (who, cell, side, spot, number) -> the Block it becomes */
+#define VT_BLOCK_VARIANT     0x338u      /*           (Block): which of its pictures its states mean */
+#define VT_BLOCK_SIDE        0x350u      /*           (side, Block): which side's picture is on that side */
+#define VT_BLOCK_BOX         0x50u       /*           (Block, room for a box): how much room it takes up */
+#define OFF_BLOCK_TAG        0xF8u       /* Block: how it is saved: {name, states, version} */
+#define OFF_BLOCK_NUMBER     0x128u
+#define OFF_LEVEL_BLOCKS     0x160u      /* Level: all blocks there are... */
+#define OFF_BLOCKS_LIST      0x68u       /* ... as a list of Block */
+#define VT_UI_PICTURE        0x100u      /* what a screen is drawn with: (result, where from, again) */
+#define OFF_PLAYER_SKIN      0xAF0u      /* Player: what it looks like, held twice over */
+#define OFF_PLAYER_NAME      0xC00u      /* Player: its name, a text */
+#define OFF_PLAYER_CREATIVE  0x640u      /* the creative inventory: a list of items, 0x80 each */
+#define OFF_HIT_KIND         0x18u       /* what the crosshair is on: {kind, side at 0x1C, cell at 0x20, spot at 0x2C} */
 #define VT_DIG_STOP          0x20u       /*           (position) */
 #define VT_GM_TICK           0x48u       /*           (): its dig clock goes on by one tick. The game does that only while a mouse button is held */
 #define OFF_DIGGING          0xB62u      /* set while the player digs: without it, going on starts again */
@@ -52,6 +68,10 @@ void bots_entry_table(void) {
 #define MC_EQUIPMENT         0xB06141A9u /* ActorEquipmentComponent: {what it holds, what it wears}, two boxes of things */
 #define MC_EXTERNAL_DATA     0xA8A30F19u /* ExternalDataComponent, in the registry's own drawer: what the game asks about the player */
 #define MC_DROP_SLOT         0x357F860u /* PlayerInventory: (slot, only clear it, all of it, container, scatter) */
+#define MC_SEND_BAG          0x2091870u /* the server's copy of a player: (also which place is held) sends all of its bag */
+#define MC_SAVE_ENCHANTS     0x32789F0u /* (stack, list): writes the enchantments of a stack */
+#define MC_MAX_STACK         0x325FAF0u /* (stack): so many fit on one */
+#define OFF_MG_SERVER_INST   0x16B8u    /* MinecraftGame: set while this computer runs the world */
 #define VT_LEVEL_IS_CLIENT   0x9E8u      /* Level: is it only a copy of what a server has? */
 #define AB_FLYING_KIND       0x174u      /* 2 = yes or no, 3 = a number */
 #define AB_FLYING            0x178u
@@ -363,8 +383,10 @@ static float slow_at(int x, int y, int z, int built) {
 }
 
 /* The tool on the hotbar that breaks it fastest, and how many ticks that takes. */
+static int g_wish;                                                            /* 2: as if it had a good pickaxe, to find out what is missing */
 static float dig_ticks(Known *k) {
     Hotbar h;
+    if (g_wish == 2) return k->ticks = 12.0f;
     if (k->ticks >= 0.0f) return k->ticks;
     k->ticks = 100000.0f;
     k->tool = 0;
@@ -423,13 +445,22 @@ static int g_brave;                  /* it is in lava already: any block may go 
 static int g_careful;                /* on the way to your place or chest: */
 static Cell g_home;                  /* nothing that somebody built is broken around here */
 #define HOME        24
+/* what the part that builds (build_26_71.h) has to say about digging, standing and what is left over */
+static int building(void);
+static int plan_guards(int x, int y, int z);
+static int job_digs(int x, int y, int z);
+static int job_reach(Cell to, int x, int y, int z);
+static int plan_needs(const char *s, uint64_t n);
+static void helped(Cell c);
+__attribute__((section(".data"))) static Cell g_dig_soft = {0, -999, 0};       /* a plant or the like that may be broken all the same */
 /* How many ticks opening this block takes. Never next to lava; next to water only for a bot that may swim. */
 static float cost_to_dig(int x, int y, int z, Known *k) {
     static const int8_t side[6][3] = {{0, 1, 0}, {1, 0, 0}, {-1, 0, 0}, {0, 0, 1}, {0, 0, -1}, {0, -1, 0}};
     float ticks = dig_ticks(k), cost = 0.0f;
     if (g_careful && !(k->flags & IS_NATURAL) && whole(x - g_home.x) <= (g_careful > 1 ? 130 : HOME) && whole(z - g_home.z) <= (g_careful > 1 ? 130 : HOME)
         && !((k->flags & IS_RUBBLE) && whole(x - g_brain->start.x) <= 1 && whole(z - g_brain->start.z) <= 1)) return NEVER;      /* but for its own shelter */
-    if (g_avoids && avoided(x, y, z)) return NEVER;                          /* that did not work a moment ago */
+    if (building() && plan_guards(x, y, z)) return NEVER;                    /* its own work */
+    if (g_avoids && avoided(x, y, z) && !job_digs(x, y, z)) return NEVER;                          /* that did not work a moment ago */
     if (ticks > TOO_HARD || (g_head_wet && ticks * g_slow > 100.0f)) return NEVER;                   /* that takes longer than one breath */
     for (int i = 0; i < 6; i++) {
         Known *n = look(x + side[i][0], y + side[i][1], z + side[i][2]);
@@ -608,6 +639,7 @@ static float way_up(int x, int y, int z, float came) {
     return up < came && open_cell(look(x, y + 1 + deep, z)) ? up : came;
 }
 
+static int g_goal_built;                                                      /* the place asked about gets a block under it on the way */
 static int is_goal(Brain *b, int x, int y, int z) {
     if (b->dig_goal == 3) return open_cell(look(x, y + 1, z));               /* anywhere the head is in air */
     int flat = whole(x - b->goal.x) + whole(z - b->goal.z), up = b->goal.y - y;
@@ -622,6 +654,7 @@ static int is_goal(Brain *b, int x, int y, int z) {
         }
         return 1;
     }
+    if (b->dig_goal == 8) return job_reach(b->goal, x, y, z) && (g_goal_built || holds(look(x, y - 1, z)) || look(x, y, z)->kind == WATER);      /* where the next block can be put from; over water it does not stay up */
     if (b->dig_goal == 5) return !flat && (up == 0 || up == 1);              /* right there */
     if (b->dig_goal == 6) return flat <= 4 && whole(up) <= 3;                /* about there */
     return b->dig_goal == 2 ? flat <= 1 && (up == 0 || (up == 1 && !flat)) : flat <= 1 && whole(up) <= 1;
@@ -688,6 +721,7 @@ static int plan_some(Brain *b, int most) {
         me->closed = 1;
         Cell c = me->key == ARRIVED ? b->goal : cell_of(b, me->key);
         int x = c.x, y = c.y, z = c.z;
+        g_goal_built = me->built;
         if (me->key == ARRIVED || (b->dig_goal != 1 && b->dig_goal != 4 && is_goal(b, x, y, z))) {
             int n = 0, last = me->key == ARRIVED ? me->from : i + 1;
             for (int at = last; at; at = b->node[at - 1].from) n++;
@@ -727,7 +761,7 @@ static int plan_some(Brain *b, int most) {
                 int over = floor->kind == WATER && feet->kind != WATER && !in_water && may_build;      /* a bridge, not a swim */
                 g_dread = edge_cost(nx, y, nz) + (look(nx, y + 1, nz)->kind == WATER ? UNDER : 0.0f) + (feet->kind == WATER || floor->kind == WATER ? SWIM - 9.0f : 0.0f);
                 level += g_dread - (feet->kind == WATER || floor->kind == WATER ? SWIM - 9.0f : 0.0f);
-                if (may_build && !holds(floor) && (floor->kind == AIR || floor->kind == LAVA || over || (floor->kind == WATER && !g_may_swim))) {      /* put a floor there */
+                if (may_build && !holds(floor) && !(building() && plan_guards(nx, y - 1, nz)) && (floor->kind == AIR || floor->kind == LAVA || over || (floor->kind == WATER && !g_may_swim))) {      /* put a floor there */
                     g_built = 1;
                     consider(b, i, nx, y, nz, WALK + 10.0f + level + head + (floor->kind == LAVA ? 25.0f : 0.0f));
                     g_built = 0;
@@ -761,7 +795,7 @@ static int plan_some(Brain *b, int most) {
             if (roof < 0.0f) roof = cost_to_enter(x, y + 2, z);
             if (is_ladder(x, y, z) && roof < NEVER) consider(b, i, x, y + 1, z, 6.0f + roof);
             if (is_ladder(x, y - 1, z)) consider(b, i, x, y - 1, z, 7.0f);
-        } else if (may_build && !in_water) {                                  /* up on a block under its own feet */
+        } else if (may_build && !in_water && !(building() && plan_guards(x, y, z))) {                                  /* up on a block under its own feet */
             if (roof < 0.0f) roof = cost_to_enter(x, y + 2, z);
             g_built = 1;
             if (roof < NEVER) consider(b, i, x, y + 1, z, 16.0f + roof);
@@ -827,6 +861,9 @@ static int file_work(const char *name, char *text, int size, int writing, int mo
     static const uint16_t kernel[] = {'k', 'e', 'r', 'n', 'e', 'l', '3', '2', '.', 'd', 'l', 'l', 0}, where[] = {'L', 'O', 'C', 'A', 'L', 'A', 'P', 'P', 'D', 'A', 'T', 'A', 0};
 #if defined OWN_BASES && !defined REAL_FILES
     (void)kernel; (void)where; (void)name; (void)text; (void)size; (void)writing; (void)more;
+#ifdef TEST_FILE
+    return TEST_FILE(name, text, size, writing);
+#endif
     return 0;                                                                 /* a test */
 #else
     uint8_t *base = dll_base();
@@ -1005,6 +1042,7 @@ static struct { Cell at[BEEN]; int n; } g_been;
 static void g_been_reset(void) { g_been.n = 0; }
 
 static uint8_t *move_keys(uint8_t *lp);
+static struct { int until, since, down; } g_sneak;                            /* while it sneaks, a click on a shelf or a chest puts a block there instead of using it */
 static float hunger(uint8_t *lp);
 static void let_go(uint8_t *keys);
 static void gate_close(void);
@@ -1132,14 +1170,22 @@ static void through(Cell c, int agreed) {
     if (g_dig.wanted && g_dig.again == 1) { drops_from(c, g_dig.kind); if (!same_cell(c, g_bot.target)) g_bot.mined++; }
 }
 
+/* While it builds: in a world of one's own: several blocks in one tick, without waiting for the server to hear where it looks, unless that matters. In Creative it also
+ * reaches further. If the server should not go along with that (`misses`), it is as careful as elsewhere. */
+static struct { int on, far, misses; } g_quick;
+static void quick_missed(void) {
+    if (!g_quick.on || ++g_quick.misses <= 12) return;
+    g_quick.on = g_quick.far = 0;
+    log_line("build: the server does not keep up, slower from now on ", 0, "", 0);
+}
 /* Digs one block, a tick at a time. 1 = busy, 0 = it is open, -1 = this does not work. */
 static int dig(uint8_t *lp, uint8_t *gm, Cell c) {
     Known *k = look_at_cell(c);
-    if (k->kind != SOLID) { if (g_dig.on) dig_stop(gm); return k->kind == AIR || k->kind == SOFT || k->kind == WATER ? 0 : -1; }
+    if (k->kind != SOLID && !(same_cell(g_dig_soft, c) && k->kind == SOFT)) { if (g_dig.on) dig_stop(gm); return k->kind == AIR || k->kind == SOFT || k->kind == WATER ? 0 : -1; }
     if (still_there(c)) return 1;                                            /* broken already: wait for it */
     float *state = (float *)PTR(lp, OFF_STATE);
     float x = (float)c.x + 0.5f, y = (float)c.y + 0.5f, z = (float)c.z + 0.5f, ex = state[0] - x, ey = state[1] - y, ez = state[2] - z;
-    if (ex * ex + ey * ey + ez * ez > 27.0f || cost_to_dig(c.x, c.y, c.z, k) >= NEVER) { dig_stop(gm); return -1; }
+    if (ex * ex + ey * ey + ez * ez > (building() && g_quick.far ? 31.0f : 27.0f) || cost_to_dig(c.x, c.y, c.z, k) >= NEVER) { dig_stop(gm); return -1; }
     float off = face(lp, x, y, z);
     if (g_dig.on && !same_cell(g_dig.at, c)) dig_stop(gm);
     Hotbar h;
@@ -1232,6 +1278,36 @@ static int torch_slot(uint8_t *lp, Hotbar *h) {
     return -1;
 }
 
+/* One click with what is in the hand. The game takes the spot from what the crosshair is on, and which way things face from the way you look:
+ * both are lent to it for the call. spot: in the clicked block, 0 .. 1 (0 = the middle of that side); view: {pitch, yaw}, or 0. */
+static void click_on(uint8_t *lp, uint8_t *gm, const int32_t *at, uint8_t side, const float *spot, const float *view) {
+    typedef uint64_t (*build_fn)(void *, const int32_t *, uint8_t, uint32_t, uint8_t);
+    typedef void (*stop_fn)(void *);
+    static const int8_t way[6][3] = {{0, -1, 0}, {0, 1, 0}, {0, 0, -1}, {0, 0, 1}, {-1, 0, 0}, {1, 0, 0}};
+    uint8_t *level = PTR(lp, OFF_LEVEL), *hit = readable(level, 0x1F0) ? PTR(level, OFF_LEVEL_HIT) : 0, was[0x20];
+    float *turn = (float *)PTR(lp, OFF_ROTATION), before[2];
+    int32_t on[3] = {at[0], at[1], at[2]};
+    int lent = readable(hit, 0x40), turned_ = view && readable(turn, 8);
+    if (lent) {
+        for (int i = 0; i < 0x20; i++) was[i] = hit[OFF_HIT_KIND + i];
+        I32(hit, OFF_HIT_KIND) = 0;
+        U8(hit, 0x1C) = side;
+        for (int i = 0; i < 3; i++) {
+            I32(hit, 0x20 + 4 * i) = on[i];
+            F32(hit, 0x2C + 4 * i) = (float)on[i] + (spot ? spot[i] : 0.5f + 0.5f * (float)way[side < 6 ? side : 1][i]);
+        }
+    }
+    if (turned_) { before[0] = turn[0]; before[1] = turn[1]; turn[0] = view[0]; turn[1] = view[1]; }
+    stop_fn stop = *(stop_fn *)(*(uint8_t **)gm + ROOMY(VT_BUILD_STOP));
+    stop(gm);
+    (*(build_fn *)(*(uint8_t **)gm + ROOMY(VT_BUILD)))(gm, on, side, 0, 0);
+    stop(gm);
+    if (turned_) { turn[0] = before[0]; turn[1] = before[1]; }
+    if (lent) for (int i = 0; i < 0x20; i++) hit[OFF_HIT_KIND + i] = was[i];
+    (*(void (***)(void *, uint8_t, int))lp)[VT_SWING / 8](lp, 4, 0);
+    blocks_changed();
+}
+
 /* Sand and gravel that would come down when the way from a to n is opened: a torch under it breaks every block that falls.
    1 = busy with that, 0 = nothing to do (any more). */
 static int stop_falling(uint8_t *lp, uint8_t *gm, const float *box, Cell a, Cell n) {
@@ -1259,12 +1335,9 @@ static int stop_falling(uint8_t *lp, uint8_t *gm, const float *box, Cell a, Cell
     Hotbar h;
     int slot = torch_slot(lp, &h);
     if (slot < 0) { g_torches = 0; return 0; }
-    typedef uint64_t (*build_fn)(void *, const int32_t *, uint8_t, uint32_t, uint8_t);
     int32_t on[3] = {n.x, low - 1, n.z};
     if (I32(h.supplies, 0x10) != slot) select_slot(&h, slot);
-    (*(build_fn *)(*(uint8_t **)gm + ROOMY(VT_BUILD)))(gm, on, 1, 0, 0);
-    blocks_changed();
-    (*(void (***)(void *, uint8_t, int))lp)[VT_SWING / 8](lp, 4, 0);
+    click_on(lp, gm, on, 1, 0, 0);
     g_torch.tries++;
     g_torch.wait = 3;
     return 1;
@@ -1272,6 +1345,7 @@ static int stop_falling(uint8_t *lp, uint8_t *gm, const float *box, Cell a, Cell
 
 
 /* Ordinary blocks on the hotbar: where, and how many in all. */
+static int is_creative(uint8_t *lp);
 static int block_slot(uint8_t *lp, Hotbar *h, int *count) {
     int best = -1, most = 0;
     *count = 0;
@@ -1283,16 +1357,19 @@ static int block_slot(uint8_t *lp, Hotbar *h, int *count) {
         if (!s) continue;
         for (uint64_t k = 0; k < n; k++) if (s[k] == ':') { s += k + 1; n -= k + 1; break; }
         if (!listed(LIST_BLOCKS, s, n) && !ends(s, n, "_planks") && !ends(s, n, "_wool") && !ends(s, n, "_concrete")) continue;
+        if (building() && (plan_needs(s, n) || !listed(LIST_BLOCKS, s, n))) continue;
         int have = U8(stack, 0x22);
         *count += have;
         if (have > most) { most = have; best = i; }
     }
+    if (best >= 0 && building() && is_creative(lp)) *count = 999;            /* they are never used up there */
     return best;
 }
 
 /* Puts a block into a place, against one next to it. 1 = busy with it, 0 = it is there, -1 = it does not work. */
 static int put_block(uint8_t *lp, uint8_t *gm, Cell into, Cell on) {
     if (holds(look_at_cell(into))) return 0;
+    if (building() && look_at_cell(into)->kind == WATER && plan_guards(into.x, into.y, into.z)) return -1;      /* that water belongs to the build */
     if (!same_cell(g_put.at, into)) { g_put.at = into; g_put.tries = g_put.wait = 0; }
     int dx = into.x - on.x, dy = into.y - on.y, dz = into.z - on.z;
     uint8_t side = dy > 0 ? 1 : dy < 0 ? 0 : dz > 0 ? 3 : dz < 0 ? 2 : dx > 0 ? 5 : 4;
@@ -1304,11 +1381,10 @@ static int put_block(uint8_t *lp, uint8_t *gm, Cell into, Cell on) {
     if (slot < 0) return -1;
     if (I32(h.supplies, 0x10) != slot) select_slot(&h, slot);
     if (off > 40.0f) return 1;
-    typedef uint64_t (*build_fn)(void *, const int32_t *, uint8_t, uint32_t, uint8_t);
     int32_t at[3] = {on.x, on.y, on.z};
-    (*(build_fn *)(*(uint8_t **)gm + ROOMY(VT_BUILD)))(gm, at, side, 0, 0);
-    blocks_changed();
-    (*(void (***)(void *, uint8_t, int))lp)[VT_SWING / 8](lp, 4, 0);
+    click_on(lp, gm, at, side, 0, 0);
+    helped(into);
+    if (building()) broken_forget(into);                                     /* a pillar in the same place again: nobody has put that back */
     if (!g_put.tries) g_bot.built++;
     g_put.tries++;
     g_put.wait = 3;
@@ -1788,9 +1864,7 @@ static int follow(uint8_t *lp, uint8_t *gm, Brain *b, float *box) {
         for (int i = 0; i < 4; i++) {
             if (!(look_at_cell(at[i])->flags & IS_DOOR)) continue;
             log_line("clicks a door, x ", at[i].x, " z ", at[i].z);
-            typedef uint64_t (*build_fn)(void *, const int32_t *, uint8_t, uint32_t, uint8_t);
-            (*(build_fn *)(*(uint8_t **)gm + ROOMY(VT_BUILD)))(gm, &at[i].x, n.x > a.x ? 4 : n.x < a.x ? 5 : n.z > a.z ? 2 : 3, 0, 0);
-            blocks_changed();
+            click_on(lp, gm, &at[i].x, n.x > a.x ? 4 : n.x < a.x ? 5 : n.z > a.z ? 2 : 3, 0, 0);
             break;
         }
     }
@@ -2199,15 +2273,16 @@ static void real_size(const float *b, int type, float *out) {
 }
 
 /* Does the view the server knows about meet this body? It throws away every blow where it does not. */
-static int looks_at_it(uint8_t *lp, const float *b) {
-    float *eye = (float *)PTR(lp, OFF_STATE), y = wrapped(g_told[1]) * 0.01745329f, p = g_told[0] * 0.01745329f, flat = sine(p + 1.57079633f), v[3] = {-sine(y) * flat, -sine(p), sine(y + 1.57079633f) * flat};
-    for (int i = 0; i <= 32; i++) {
+static int view_meets(const float *eye, const float *view, const float *b, float far) {
+    float y = wrapped(view[1]) * 0.01745329f, p = view[0] * 0.01745329f, flat = sine(p + 1.57079633f), v[3] = {-sine(y) * flat, -sine(p), sine(y + 1.57079633f) * flat};
+    for (int i = 0; i <= (int)(far * 10.0f); i++) {
         int in = 1;
         for (int k = 0; k < 3; k++) { float at = eye[k] + v[k] * (float)i * 0.1f; in &= at > b[k] - 0.05f && at < b[k + 3] + 0.05f; }
         if (in) return 1;
     }
     return 0;
 }
+static int looks_at_it(uint8_t *lp, const float *b) { return view_meets((float *)PTR(lp, OFF_STATE), g_told, b, 3.25f); }
 
 /* It was hurt and knows of nobody who did it: the logbook gets the kind of the nearest living thing. */
 static void log_stranger(const float *me, int n) {
@@ -2445,6 +2520,7 @@ static int defend(uint8_t *lp, uint8_t *gm, Brain *b, float *box, float low) {
         if (t->who == g_mob.no_use && g_mob.let_be > g_bot.now) continue;     /* its blows do nothing there */
         int far_one = shoots(t->type), chased = g_mob.hunt && size_of(t->box[0] - (float)g_mob.prey.x) + size_of(t->box[2] - (float)g_mob.prey.z) < 3.0f;
         float reach = g_mob.rest ? 3.5f : chased ? 18.0f : far_one ? (g_watch.alarm ? 15.0f : 10.0f) : g_watch.alarm ? 8.0f : t->eta < 25 ? 6.0f : 3.5f;
+        if (building() && !g_mob.rest) reach = far_one ? (g_watch.alarm ? 12.0f : 3.5f) : g_watch.alarm ? 6.0f : 3.5f;      /* it has work to do: only who really comes for it */
         if (t->far > reach || (!t->seen && !chased)) continue;                /* one it is after may hide for a moment */
         if (!far_one && !chased && !g_watch.alarm && t->far > 3.2f && t->known > 20 && t->closing < 0.02f) continue;      /* it cannot get here, or does not want to: no reason to stand and wait */
         Foe *f = &foe[foes++];
@@ -2593,6 +2669,7 @@ static int strike_near(uint8_t *lp, uint8_t *gm) {
     return 0;
 }
 
+static int g_walls;                                                           /* it is closing itself in at the end of a trip */
 /* Everything that keeps it alive, once a tick: watches, takes cover, eats, fights. 1 = no time for work. */
 static int protect(uint8_t *self, uint8_t *lp, uint8_t *gm, Brain *b, float *box) {
     float hp = health(lp), low = F32(self, XB_HEALTH);
@@ -2602,6 +2679,7 @@ static int protect(uint8_t *self, uint8_t *lp, uint8_t *gm, Brain *b, float *box
     watch(lp);
     int open = !g_cover.shut;
     log_hit(0, 0);
+    if (building() && is_creative(lp)) return 0;                             /* nobody can hurt it there: on with the work */
     if (g_bot.hurt_at == g_bot.now) log_line("hurt, health ", (int)hp, ", monsters around ", g_watch.n);
     int weak = hp >= 0.0f && (hp < low || (g_watch.alarm && g_watch.next < 40 && hp - harm_in(50) < 2.0f && hp < low + 5.0f));
     if (!g_cover.on && weak && g_cover.wait <= g_bot.now && U8(self, XB_SHELTER) && dry && !g_eat.on) {
@@ -2645,6 +2723,7 @@ static int protect(uint8_t *self, uint8_t *lp, uint8_t *gm, Brain *b, float *box
         }
         return 1;
     }
+    if (g_walls && g_have) return 0;                                          /* the walls first: behind them nobody has to be fought */
     if (eat(lp, gm, hp, low, open)) return 1;
     return may_fight && defend(lp, gm, b, box, low);
 }
@@ -2756,8 +2835,12 @@ static void way_failed(void) { if (g_bot.way >= 0 && g_bot.failed[g_bot.way] < 2
 static void way_worked(void) { for (int i = 0; i < 8; i++) g_bot.failed[i] = 0; g_bot.legs++; }
 
 static void ink(float r, float g, float b, float a); static void box3(Cell c, int filled, float in); static void line3(const float *a, const float *b);
+static int which_dimension(uint8_t *lp); static const char *plain_name(uint8_t *item, uint64_t *n);
 static int g_walk_done(const float *box, Cell c) { return size_of((box[0] + box[3]) * 0.5f - (float)c.x - 0.5f) < 0.45f && size_of((box[2] + box[5]) * 0.5f - (float)c.z - 0.5f) < 0.45f; }
 #include "trip_26_71.h"
+#include "build_26_71.h"
+#include "me_26_71.h"
+static int building(void) { return g_bp.on; }
 
 static void bot_think(void *self, void *gm) {
     uint8_t *lp;
@@ -2801,7 +2884,7 @@ static void bot_think(void *self, void *gm) {
     }
     g_bot.clock = clock;
     g_bot.away = !keys_usable();
-    if (g_bot.away && !U8(self, XB_MENUS) && g_trip.mode != FILLING && !(g_site.on && g_haul.phase == HAUL_TAKE)) { dig_stop(gm); g_bot.status = "Menu open"; return; }
+    if (g_bot.away && !U8(self, XB_MENUS) && !g_site.stay && g_trip.mode != FILLING && !(g_bp.on && (g_job.fetch || g_store.phase == STORE_TAKE)) && !(g_site.on && g_haul.phase == HAUL_TAKE)) { dig_stop(gm); g_bot.status = "Menu open"; return; }
     Hotbar bar;
     int slot = torch_slot(lp, &bar);
     g_torches = U8(self, XB_TORCH) && slot >= 0;
@@ -2812,7 +2895,7 @@ static void bot_think(void *self, void *gm) {
     broken_tick();
     drops_tick(lp);
     block_slot(lp, &bar, &g_have);
-    if (!U8(self, XB_BUILD)) g_have = 0;
+    if (!U8(self, XB_BUILD) && !building() && !g_site.stay) g_have = 0;
     int bag = g_bot.now % 5 && !g_bot.owed ? -1 : in_bag(lp);
     if (bag >= 0) {
         int before[W_XRAY], known = 0;
@@ -2832,6 +2915,7 @@ static void bot_think(void *self, void *gm) {
     }
     g_bot.quiet++;
     if (g_bot.state == GO || g_bot.state == DIG || g_bot.state == COLLECT) g_bot.level = (float)g_bot.me.y;
+    if (g_site.stay && shelter_keys(self)) return;
     if (your_keys()) g_bot.manual = 30;
     if (g_bot.manual > 0) { g_bot.manual--; dig_stop(gm); g_bot.status = "You are steering"; if (!g_bot.manual) g_bot.state = SEARCH; return; }
     float moved = size_of(box[0] - g_bot.seen_at[0]) + size_of(box[1] - g_bot.seen_at[1]) + size_of(box[2] - g_bot.seen_at[2]);
@@ -2878,7 +2962,7 @@ static void bot_think(void *self, void *gm) {
             return;
         }
     }
-    if (close_gap(lp, gm, b)) { g_bot.seen_on = g_bot.now; return; }
+    if (!building() && close_gap(lp, gm, b)) { g_bot.seen_on = g_bot.now; return; }
     int deep = 0, up_free;
     while (deep < 40 && look(g_bot.me.x, g_bot.me.y + 1 + deep, g_bot.me.z)->kind == WATER) deep++;
     up_free = open_cell(look(g_bot.me.x, g_bot.me.y + 1 + deep, g_bot.me.z));
@@ -3253,7 +3337,7 @@ static void drive(uint8_t *lp) {
 #define VALUE_SEED           0x92eb667ea331f1e6ull
 #define OFF_DIMENSION        0x1F0u      /* Actor */
 #define OFF_DIM_LOW          0xC8u       /* Dimension: the lowest and the highest block, two bytes each */
-typedef struct { uint64_t seed; int has_seed, dim, x, y, z, going; char status[48]; } SeedNews;      /* dim: 0, 1 Nether, 2 End, -1 = cannot tell */
+typedef struct { uint64_t seed; int has_seed, dim, x, y, z, going; char status[48]; SeedNeeds needs; } SeedNews;      /* dim: 0, 1 Nether, 2 End, -1 = cannot tell */
 
 static int world_seed(uint8_t *lp, uint64_t *seed) {
     uint8_t *level = PTR(lp, OFF_LEVEL), *data = readable(level, OFF_LEVEL_DATA + 8) ? PTR(level, OFF_LEVEL_DATA) : 0;
@@ -3272,13 +3356,19 @@ static int which_dimension(uint8_t *lp) {
     return low < 0 ? 0 : low == 0 && high == 128 ? 1 : low == 0 && high == 256 ? 2 : -1;
 }
 
-/* 0 = what there is to know, 1 = go to this place (SeedTrip), 2 = stop, 3 = so much memory. Called by the menu while it draws. */
+/* 0 = what there is to know, 1 = go to this place (SeedTrip), 2 = stop, 3 = so much memory, 4 = what would it take to go there? Called by the menu while it draws. */
 void *bots_seed(int what, const void *more) {
     static SeedNews news;
     typedef void *(*new_fn)(uint64_t);
     if (what == 3) return CALL(new_fn, RVA_OPERATOR_NEW)(*(const uint64_t *)more);
     if (what == 1) { g_site.to = *(const SeedTrip *)more; g_site.want = 1; }
     if (what == 2) g_site.want = 2;
+    if (what == 4) {
+        const SeedTrip *t = more;
+        if (t->x != g_needs.about.x || t->z != g_needs.about.z || t->y != g_needs.about.y) g_needs.is.ready = g_needs.at = 0;
+        g_needs.about = *t; g_needs.asked = 1;
+    }
+    news.needs = g_needs.is;
     uint8_t *lp = local_player();
     float *box = lp ? (float *)PTR(lp, OFF_BOX) : 0;
     news.has_seed = 0; news.dim = -1; news.going = g_site.on || g_site.want == 1;
@@ -3295,6 +3385,48 @@ static void trip_reset(void) {
     memset(&g_trip, 0, sizeof g_trip);
 }
 
+/* The plan and the world, also while the bot is off: it goes on comparing, follows the crosshair, starts and stops. */
+static void build_watch(uint8_t *self, uint8_t *me) {
+    if (!g_bp.p || !g_bp.p->kinds) { g_bp.want = 0; return; }
+    if (g_bp.who != me) {                                                     /* another world */
+        if (g_bp.on) build_end(0);
+        if (g_bp.who) g_bp.f.placed = g_bp.f.placing = 0;                    /* the first time it was put there a moment ago */
+        memset(g_bp.p->seen, 0, sizeof g_bp.p->seen);
+        g_help.n = 0; g_bp.back = 1;
+        g_bp.looked = 0; g_bp.aimed = -1;
+        plan_fresh();
+        if (!brain()) return;
+        forget_blocks();
+        g_bp.who = me;
+    }
+    if (brain() && blocks_open(me, &g_blocks)) { g_memo = 0; store_watch(me); }
+    place_back(me);
+    if (!g_bp.on || g_store.phase != STORE_LAY) aside_back();
+    count_bag(me);                                                            /* also before it is put anywhere: the menu shows it */
+    if ((!g_bp.f.placed && !g_bp.f.placing) || !brain() || !blocks_open(me, &g_blocks)) { g_bp.want = 0; return; }
+    g_memo = 0;
+    if (g_bp.f.placing) place_tick(me);
+    if (!g_bp.looked) looks_find(me);
+    plan_compare(me, g_bp.on ? 12000 : 6000);
+    g_bp.aimed = g_bp.on || g_bp.f.placing ? -1 : plan_aimed(me);
+    if ((g_bp.want == 1 || g_bp.want == 3) && !g_bp.on && !g_site.on) {
+        if (!is_on(self)) bot_stop(self);
+        memset(&g_job, 0, sizeof g_job);
+        g_bp.on = 1; g_bp.fresh = 0;
+        g_lp = me; g_self = self;
+        stock_begin(g_bp.want == 3);
+        g_quick.misses = 0;
+        plan_fresh();
+        log_line("builds, blocks ", g_bp.p->total, " at x ", g_bp.at.x);
+        trip_mode(BUILDING);
+    }
+    if (g_bp.on && g_bot.now % 200 == 0) place_save(1);                       /* the game may be closed at any moment */
+    if (g_bp.on && (g_bp.want == 2 || g_trip.mode != BUILDING)) build_end(0);
+    g_bp.want = 0;
+    if (!g_bp.on && g_trip.mode == BUILDING) { if (is_on(self)) trip_mode(MINING); else bot_stop(self); }
+}
+
+static void me_tick(uint8_t *lp);
 static void bot_tick(void *self, void *gm) {
     uint8_t *me = local_player();
     g_walk.dive = 0;
@@ -3302,13 +3434,19 @@ static void bot_tick(void *self, void *gm) {
         places_load();
         if (g_site.want == 1) {                                              /* off to a structure, also while XrayBot is off */
             if (!g_site.on && !is_on(self)) bot_stop(self);
-            g_site.want = 0; g_site.on = 1; g_haul.phase = 0; g_site.who = me;
+            g_site.want = 0; g_site.on = 1; g_haul.phase = 0; g_site.who = me; g_site.stay = g_site.shut = g_site.why = g_site.hinted = 0; g_site.hint[0] = 0;
             log_line("off to a structure, x ", g_site.to.x, " z ", g_site.to.z);
             g_lp = me;
             trip_mode(TO_SITE);
         }
         if (g_site.on && (g_site.want == 2 || g_site.who != me || g_trip.mode != TO_SITE)) site_end(self);
         g_site.want = 0;
+        needs_tick(me);
+        hand_tick(me);
+        me_tick(me);
+        me_write(me);
+        g_walls = g_site.on && g_site.stay && !g_site.shut && !g_site.walking && !g_site.digs;
+        build_watch(self, me);
         if (pick_tick(self, me, gm)) { g_walk.on = 0; gate_close(); g_bot.status = "You are picking a place"; return; }
     }
     if (!working(self)) return;
@@ -3332,6 +3470,7 @@ static void let_go(uint8_t *keys) {                                           /*
     keys[0x10] &= 0x7Fu;
     keys[0x11] &= 0x1Eu;
     keys[0x12] &= 0xFEu;
+    if (g_sneak.down) { g_sneak.down = 0; keys[0x10] &= 0xFEu; }             /* only what the bot itself holds down */
     F32(keys, 0x24) = F32(keys, 0x28) = 0.0f;
 }
 
@@ -3349,9 +3488,32 @@ static void bot_move(void *self, uint8_t *keys) {
     if (left > 0.3f) keys[0x11] |= 0x80u;
     if (left < -0.3f) keys[0x12] |= 0x01u;
     if (g_walk.jump) MOVE_JUMP(keys);
+    else if (g_sneak.until > g_bot.now) { keys[0x10] |= 0x01u; g_sneak.down = 1; }
     if (g_walk.run && ahead > 0.72f && size_of(left) < 0.69f) keys[0x11] |= 0x01u;          /* sprint: the game allows it up to 45 degrees off the way you look (game + 0x98BBFD0); the camera stays yours */
     F32(keys, 0x24) = left;
     F32(keys, 0x28) = ahead;
+}
+
+/* The packet says you look there; the movement in it is turned so that you still go the same way. */
+static void look_as(uint8_t *packet, int id, float pitch, float yaw) {
+    if (id == 0x90) {                                                        /* PlayerAuthInput */
+        static const uint8_t moves[3] = {0x5C, 0x64, 0x80};
+        float turn = (yaw - F32(packet, 0x34)) * 0.01745329f, s = sine(wrapped(turn * 57.2957795f) * 0.01745329f), c = sine(wrapped(turn * 57.2957795f + 90.0f) * 0.01745329f);
+        for (int i = 0; i < 3; i++) {
+            float *v = (float *)(packet + moves[i]), x = v[0], y = v[1];
+            v[0] = x * c + y * s;
+            v[1] = -x * s + y * c;
+        }
+        float p = pitch * 0.01745329f, q = yaw * 0.01745329f, flat = sine(p + 1.57079633f);
+        F32(packet, 0x30) = F32(packet, 0x6C) = pitch;
+        F32(packet, 0x34) = F32(packet, 0x50) = F32(packet, 0x70) = yaw;
+        F32(packet, 0x74) = -sine(q) * flat;
+        F32(packet, 0x78) = -sine(p);
+        F32(packet, 0x7C) = sine(q + 1.57079633f) * flat;
+    } else if (id == 0x13) {                                                 /* MovePlayer */
+        F32(packet, 0x44) = pitch;
+        F32(packet, 0x48) = F32(packet, 0x4C) = yaw;
+    }
 }
 
 /* Tells the server where the bot looks, and turns the movement with it so that it still goes the same way. */
@@ -3367,25 +3529,8 @@ static void bot_send(void *self, uint8_t *packet) {
             F32(packet, moves[i] + 4) = -s * g_walk.x + c * g_walk.z;
         }
     }
-    if (!U8(self, XB_FREE_LOOK) || g_look.ticks <= 0) return;
-    if (id == 0x90) {                                                        /* PlayerAuthInput */
-        static const uint8_t moves[3] = {0x5C, 0x64, 0x80};
-        float turn = (g_look.yaw - F32(packet, 0x34)) * 0.01745329f, s = sine(wrapped(turn * 57.2957795f) * 0.01745329f), c = sine(wrapped(turn * 57.2957795f + 90.0f) * 0.01745329f);
-        for (int i = 0; i < 3; i++) {
-            float *v = (float *)(packet + moves[i]), x = v[0], y = v[1];
-            v[0] = x * c + y * s;
-            v[1] = -x * s + y * c;
-        }
-        float p = g_look.pitch * 0.01745329f, q = g_look.yaw * 0.01745329f, flat = sine(p + 1.57079633f);
-        F32(packet, 0x30) = F32(packet, 0x6C) = g_look.pitch;
-        F32(packet, 0x34) = F32(packet, 0x50) = F32(packet, 0x70) = g_look.yaw;
-        F32(packet, 0x74) = -sine(q) * flat;
-        F32(packet, 0x78) = -sine(p);
-        F32(packet, 0x7C) = sine(q + 1.57079633f) * flat;
-    } else if (id == 0x13) {                                                 /* MovePlayer */
-        F32(packet, 0x44) = g_look.pitch;
-        F32(packet, 0x48) = F32(packet, 0x4C) = g_look.yaw;
-    }
+    if ((!U8(self, XB_FREE_LOOK) && !building()) || g_look.ticks <= 0) return;
+    look_as(packet, id, g_look.pitch, g_look.yaw);
 }
 
 /* So that you see it too, from outside: the head and the body turn, the camera does not. */
@@ -3453,8 +3598,9 @@ static void bot_world(void *self) {
     uint8_t *lp = local_player();
     Brain *b = g_brain;
     if (lp) places_world(self, lp);
+    if (lp && g_bp.who == lp) plan_world(lp);
     if (!working(self) || !lp || lp != g_lp || !b || !blocks_open(lp, &g_blocks)) return;
-    if (!U8(self, XB_FREE_LOOK) && g_look.ticks > 0 && keys_usable()) {       /* turn the camera itself, smoothly */
+    if (!U8(self, XB_FREE_LOOK) && !building() && g_look.ticks > 0 && keys_usable()) {       /* turn the camera itself, smoothly */
         float turn[2], k = between(F32(dll_base(), RVA_DELTA_TIME), 0.001f, 0.05f) * 14.0f;
         if (camera_angles(lp, turn)) {
             float by[2] = {(turn[0] - g_look.pitch) * k, wrapped(g_look.yaw - turn[1]) * k};
@@ -3513,6 +3659,7 @@ static void alive_text(uint8_t *lp, char *out, int cap) {
 static void bot_draw(void *self, void *ctx) {
     (void)ctx;
     float w, h;
+    if (g_bp.f.placing || g_bp.f.picking || building() || (g_bp.f.placed && !working(self) && !g_pick.on)) { if (g_bp.who == local_player() && can_draw(&w, &h) && local_player()) plan_draw(w, h); return; }
     if ((!g_pick.on && (!working(self) || !(U8(self, XB_INFO) || g_site.on))) || !can_draw(&w, &h) || !local_player()) return;
     if (g_pick.on) { if (g_brain && blocks_open(local_player(), &g_blocks)) pick_draw(local_player(), w, h); return; }
     char first[64], second[96];
@@ -3805,7 +3952,10 @@ static void base_draw(void *self, void *ctx) {
 NAME(bot_name, "XrayBot")
 NAME(base_name, "BaseFinder")
 NAME(aim_name, "AimAssist")
-enum { BOT, BASES, ASSIST, COUNT };
+NAME(lag_name, "LagSwitch")
+NAME(crystal_name, "CrystalAura")
+NAME(popper_name, "AutoCrystal")
+enum { BOT, BASES, ASSIST, LAG, CRYSTAL, POPPER, COUNT };
 static uint8_t g_added;
 #define MODULE_ROOM 0x140
 #include "yorune_adding_26_71.h"
@@ -3813,6 +3963,8 @@ static uint8_t g_added;
 #include "serverhit_26_71.h"
 #include "serverfly_26_71.h"
 #include "aimassist_26_71.h"
+#include "lagswitch_26_71.h"
+#include "crystal_26_71.h"
 
 void bots_register(void *manager) {
     typedef void (*others_fn)(void *);
@@ -3897,5 +4049,38 @@ void bots_register(void *manager) {
         add_float(m, AA_STRENGTH, "Strength", "How hard", 4.0f, 1.0f, 10.0f);
         add_float(m, AA_RANGE, "Range", "Blocks", 4.5f, 2.0f, 8.0f);
         add_float(m, AA_ANGLE, "Angle", "How wide", 80.0f, 10.0f, 180.0f);
+    }
+    if ((m = add_module(manager, CRYSTAL, 0, "CrystalAura", "End crystals", crystal_name, (void *)crystal_tick, (void *)boom_reset, 0))) {
+        void *volatile *vt = g_table[CRYSTAL];
+        vt[0xD8 / 8] = (void *)boom_send;
+        add_bool(m, CA_PLACE, "Place", "Place crystals", 1);
+        add_bool(m, CA_BREAK, "Break", "Blow them up", 1);
+        add_bool(m, CA_SWITCH, "Switch", "From hotbar", 1);
+        add_bool(m, CA_MOBS, "Mobs", "Include mobs", 0);
+        add_float(m, CA_MIN, "MinDamage", "To them", 6.0f, 1.0f, 36.0f);
+        add_float(m, CA_MAX_SELF, "SelfDamage", "Most to you", 14.0f, 0.0f, 36.0f);        /* what a crystal three blocks away does through full armour is 11 */
+        add_float(m, CA_DELAY, "Delay", "Ticks between", 2.0f, 0.0f, 20.0f);
+    }
+    if ((m = add_module(manager, POPPER, 0, "AutoCrystal", "Places and pops crystals where you aim", popper_name, (void *)popper_tick, (void *)boom_reset, 0))) {
+        void *volatile *vt = g_table[POPPER];
+        vt[0xD8 / 8] = (void *)boom_send;
+        add_bool(m, AC_CLICK, "OnClick", "Hold right", 1);
+        add_bool(m, AC_PLACE, "Place", "Place crystals", 1);
+        add_bool(m, AC_BREAK, "Break", "Blow them up", 1);
+        add_bool(m, AC_OBSIDIAN, "Obsidian", "Put it first", 1);
+        add_bool(m, AC_SAFE, "NotDeadly", "Stop if you die", 1);
+        add_float(m, AC_DELAY, "Delay", "Ticks between", 0.0f, 0.0f, 10.0f);
+    }
+    if (lag_start() && (m = add_module(manager, LAG, 5, "LagSwitch", "Holds what you send, then sends it all", lag_name, (void *)lag_tick, (void *)lag_reset, (void *)lag_draw))) {
+        void *volatile *vt = g_table[LAG];
+        g_lag.module = m;
+        vt[0x80 / 8] = (void *)lag_world;
+        vt[0xD8 / 8] = (void *)lag_send;
+        vt[0xE8 / 8] = (void *)lag_awake;
+        add_float(m, LS_SECONDS, "Seconds", "How long", 1.5f, 0.2f, 8.0f);
+        add_float(m, LS_PAUSE, "Pause", "Between two", 0.6f, 0.1f, 5.0f);
+        add_bool(m, LS_REPEAT, "Repeat", "Again and again", 0);
+        add_bool(m, LS_GHOST, "ShowGhost", "Where you seem", 1);
+        add_bool(m, LS_INFO, "Info", "Time and count", 1);
     }
 }

@@ -508,6 +508,19 @@ static uint8_t *element(uint8_t *storage, uint32_t id, uint32_t stride) {
     return readable(e, stride) ? e : 0;
 }
 
+#define MC_ABILITIES         0x68B75D48u /* AbilitiesComponent; AB_... are places in its plain layer */
+#define ABILITIES_SIZE       0x5B8u
+#define AB_INSTANT_KIND      0x18Cu      /* 2 = yes or no */
+#define AB_INSTANT           0x190u      /* blocks break at once and are never used up */
+/* In Creative? Most worlds do not say so of the player: his mode is "the world's", 5. What he may do tells it then. */
+static int creative_mode(uint8_t *lp) {
+    typedef int (*type_fn)(void *);
+    int type = ((type_fn)(game_base() + MC_GAME_TYPE))(lp + 8);
+    if (type != 5) return type == 1;
+    uint8_t *ab = element(pool(PTR(lp, OFF_REGISTRY), MC_ABILITIES), U32(lp, OFF_ENTITY), ABILITIES_SIZE);
+    return ab && U8(ab, AB_INSTANT_KIND) == 2 && U8(ab, AB_INSTANT) == 1;
+}
+
 static int has(uint8_t *actor, uint32_t key) {
     return place_in(pool(PTR(actor, OFF_REGISTRY), key), U32(actor, OFF_ENTITY)) >= 0;
 }

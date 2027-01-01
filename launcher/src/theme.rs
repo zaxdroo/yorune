@@ -848,6 +848,15 @@ pub fn tab_icon(p: &Painter, tab: &str, c: Pos2, ink: Color32, hover: f32, accen
                 p.circle(v(x, y), 2.7, if hover > 0.0 { accent } else { ink }, Stroke::new(1.2_f32, ink));
             }
         }
+        "Skins" => {
+            // somebody small, who nods
+            let y = bob * 0.8;
+            p.rect(Rect::from_min_max(v(-3.6, -8.0 + y), v(3.6, -1.4 + y)), CornerRadius::same(1), if hover > 0.0 { accent } else { ink }, Stroke::new(1.2_f32, ink), StrokeKind::Inside);
+            p.rect_filled(Rect::from_min_max(v(-3.6, -0.4), v(3.6, 8.0)), CornerRadius::same(1), ink);
+            for x in [-6.4, 4.6] {
+                p.rect_filled(Rect::from_min_max(v(x, -0.4), v(x + 1.8, 5.0)), CornerRadius::same(1), ink);
+            }
+        }
         "Create" => {
             // a pencil that writes
             let d = hover * 1.8;

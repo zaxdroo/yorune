@@ -100,7 +100,7 @@ static void off(void) { enabled = 0; side_disable(fly_); }
 static int near_(float a, float b) { return a - b < 0.01f && b - a < 0.01f; }
 uint8_t *hb_base(void) { return g_dll; }
 int main(void) {
-    g_dll = VirtualAlloc(0, 0x500000, 0x3000, 0x40); g_exe = VirtualAlloc(0, 0xE000000, 0x3000, 0x40);
+    g_dll = VirtualAlloc(0, 0x600000, 0x3000, 0x40); g_exe = VirtualAlloc(0, 0xE000000, 0x3000, 0x40);
     *(void **)(g_dll + RVA_IAT_BADREAD) = (void *)IsBadReadPtr; *(uint32_t *)(g_exe + 0x3C) = 0x100; *(uint32_t *)(g_exe + 0x150) = 0xE000000;
     jump(g_dll + RVA_HOOK_CREATE, fake_hook); jump(g_dll + RVA_REG_BOOL, fake_reg); jump(g_dll + 0x1721B0, old_enable); jump(g_dll + 0x1723C0, old_tick); jump(g_dll + 0x173360, old_disable);
     lvlvt[VT_LEVEL_IS_CLIENT / 8] = (void *)is_client; *(void **)lvl[0] = *(void **)lvl[1] = lvlvt; lvl[0][0x238] = 1;
@@ -123,6 +123,8 @@ int main(void) {
     { float far_[3] = {500, 70, 500}; go(&me_s, far_); run(1, 0); check("teleported by the server: you go there, not back", backs == 1 && near_(me_c.state[0], 500) && near_(me_s.state[0], 500)); backs = 0; run(20, 2); check("... and fly on there", !backs && me_c.state[1] > 76); }
     server_side(&other, 0, 0, start); check("another player in your world is judged as always", other.ab[0x184] == 0 && !sent_back);
     { int t = took; float cheat[3] = {3, 64, 0}; go(&other, start); server_side(&other, 0, 0, cheat); check("... and put back when it cheats", took == t); go(&me_c, me_s.state); }
+    { int64_t *mine = (int64_t *)element(pool(PTR(&me_c, OFF_REGISTRY), MC_UNIQUE_ID), U32(&me_c, OFF_ENTITY), 8), *servers = (int64_t *)element(pool(PTR(&me_s, OFF_REGISTRY), MC_UNIQUE_ID), U32(&me_s, OFF_ENTITY), 8), *friends = (int64_t *)element(pool(PTR(&other, OFF_REGISTRY), MC_UNIQUE_ID), U32(&other, OFF_ENTITY), 8), was = *mine, f = *friends;
+      check("your number is read again all the time: in the next world you may be at the same address, and your old number may be a friend's", is_me((uint8_t *)&me_s) && !is_me((uint8_t *)&other) && (*mine = *servers = 777, *friends = was, is_me((uint8_t *)&other)) && (me_tick((uint8_t *)&me_c), is_me((uint8_t *)&me_s) && !is_me((uint8_t *)&other))); *mine = *servers = was; *friends = f; me_tick((uint8_t *)&me_c); }
     pool_add(&pools[1][RIDE], me_s.id); { int t = took; run(3, 0); check("riding something: not taken over", took == t); } pool_empty(&pools[1][RIDE]);
     off(); check("off: the player's side is as before", me_c.ab[0x178] == 0 && me_c.ab[0x184] == 0 && near_(*(float *)(me_c.ab + 0x1A8), 0.05f));
     run(4, 0); check("off: the server's too, and you fall", me_c.ab[0x178] == 0 && me_c.ab[0x184] == 0 && me_s.ab[0x178] == 0 && me_s.ab[0x184] == 0 && near_(*(float *)(me_s.ab + 0x1A8), 0.05f) && near_(*(float *)(me_c.ab + 0x1A8), 0.05f) && me_c.state[7] < 0 && near_(me_c.state[1], me_s.state[1]));

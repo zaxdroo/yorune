@@ -8,7 +8,7 @@ import math
 import struct
 
 from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_UNMAPPED
-from unicorn.x86_const import UC_X86_REG_RAX, UC_X86_REG_RCX, UC_X86_REG_RDX, UC_X86_REG_RIP, UC_X86_REG_RSP
+from unicorn.x86_const import UC_X86_REG_RAX, UC_X86_REG_RCX, UC_X86_REG_RDX, UC_X86_REG_RIP, UC_X86_REG_RSP, UC_X86_REG_R8, UC_X86_REG_R9
 
 import check_modules_26_71 as check
 import deep_checks_26_71 as deep
@@ -26,7 +26,7 @@ class World:
         dll = check.Dll(check.ROOT / "Yorune_26_71.dll")
         self.dll = dll
         mu = self.mu = deep.Uc(deep.UC_ARCH_X86, deep.UC_MODE_64)
-        mu.mem_map(BASE, 0x500000)
+        mu.mem_map(BASE, 0x600000)
         for vsize, vaddr, rsize, raw in dll.secs.values():
             mu.mem_write(BASE + vaddr, dll.d[raw:raw + min(rsize, vsize)])
         mu.mem_map(0, 0x10000)
@@ -34,7 +34,7 @@ class World:
         mu.mem_map(HEAP, 0x200000)
         mu.mem_map(GAME, 0x100000)
         self.top = HEAP + 0x1000
-        self.mapped = [(BASE, 0x500000), (HEAP, 0x200000), (GAME, 0x100000), (0x100000, 0x100000)]
+        self.mapped = [(BASE, 0x600000), (HEAP, 0x200000), (GAME, 0x100000), (0x100000, 0x100000)]
         self.q(0x60, self.alloc(0x20))                                # gs:[0x60] -> PEB
         self.q(self.u(0x60) + 0x10, GAME)
         mu.mem_write(GAME + 0x3C, struct.pack("<I", 0x80))
@@ -148,9 +148,9 @@ class World:
         rsp = 0x1F0000 - 8
         self.q(rsp, DONE)
         self.mu.reg_write(UC_X86_REG_RSP, rsp)
-        for reg, value in zip((UC_X86_REG_RCX, UC_X86_REG_RDX), args):
+        for reg, value in zip((UC_X86_REG_RCX, UC_X86_REG_RDX, UC_X86_REG_R8, UC_X86_REG_R9), args):
             self.mu.reg_write(reg, value)
-        self.mu.emu_start(function, DONE, count=4_000_000)
+        self.mu.emu_start(function, DONE, count=getattr(self, "most", 4_000_000))
         assert self.reg(UC_X86_REG_RIP) == DONE, f"did not return from {function:#x}"
         return self.reg(UC_X86_REG_RAX) & 0xFF
 
@@ -276,7 +276,7 @@ def second_load():
             got = w.reg(UC_X86_REG_RAX)
             info = w.u(storage + 0x38)
             check_that(f"{name}, {kind}", got == storage and w.u(storage) == after and
-                       (BASE <= info < BASE + 0x500000 if before not in (table, GAME + 0x5000) else info == 0x7FF8215F5A88))
+                       (BASE <= info < BASE + 0x600000 if before not in (table, GAME + 0x5000) else info == 0x7FF8215F5A88))
             if kind == "our own" or before == GAME + 0x5000: continue
             try: w.mu.reg_write(UC_X86_REG_RAX, 0); w.call(w.u(w.u(storage) + 0x18), storage); ok = True      # what crashed: emptying it
             except Exception: ok = False

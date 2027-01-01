@@ -1,6 +1,6 @@
 /*
  * Extra modules: AutoTool, Refill, ToolSaver, BlockInfo, PlayerAlert, LowHealth, and for PvP Criticals, WTap,
- * JumpReset, TargetStrafe, CrystalAura, TargetHUD, AutoWeapon, KeepRange, Juke, HitTimer; and for moving Speed, LongJump,
+ * JumpReset, TargetStrafe, TargetHUD, AutoWeapon, KeepRange, Juke, HitTimer; and for moving Speed, LongJump,
  * AirStrafe, FastFall, Parkour, FastSwim; and CameraNoClip.
  *
  * Built by build_extras.sh into a flat blob that patch_yorune_26_71.py places at .cgui + 0x34000.
@@ -57,8 +57,7 @@ static void autotool_tick(void *self, void *gm) {
         return;
     }
     g_tool.idle = 0;
-    typedef int (*type_fn)(void *);
-    if (((type_fn)(game_base() + MC_GAME_TYPE))(lp + 8) == 1) return;          /* creative breaks at once */
+    if (creative_mode(lp)) return;          /* creative breaks at once */
     int32_t pos[3] = {I32(hit, 0x20), I32(hit, 0x24), I32(hit, 0x28)};
     uint8_t *block = block_at(lp, pos);
     if (!block) return;
@@ -611,152 +610,6 @@ static void strafe_move(void *self, uint8_t *keys) {
     if (U8(self, TS2_JUMP) && has(lp, MC_ON_GROUND)) MOVE_JUMP(keys);
 }
 
-/* ---- CrystalAura --------------------------------------------------------------------------------------------------- */
-
-#define CA_PLACE      0x60u
-#define CA_BREAK      0x61u
-#define CA_SWITCH     0x62u
-#define CA_MIN        0x64u      /* least damage worth it */
-#define CA_MAX_SELF   0x68u
-#define CA_DELAY      0x6Cu
-#define CA_REACH      4.5f
-
-static int g_crystal_wait;
-
-static void crystal_stop(void *self) { (void)self; g_crystal_wait = 0; }
-
-/* How much of a hit gets through armour: 4% less for each point. Enchantments are not counted, so real damage is lower. */
-static float through_armor(uint8_t *player) {
-    typedef int (*fn)(void *);
-    uint8_t *table = readable(player, 8) ? *(uint8_t **)player : 0;
-    if (!readable(table, 0x4E0)) return 1.0f;
-    int points = (*(fn **)player)[VT_ARMOR / 8](player);                      /* getArmorValue */
-    points = points < 0 ? 0 : points > 20 ? 20 : points;
-    return 1.0f - 0.04f * (float)points;
-}
-
-/* Damage an end crystal exploding at a point does to a player. */
-static float blast(Blocks *b, uint8_t *actor, float x, float y, float z) {
-    float *box = (float *)PTR(actor, OFF_BOX);
-    if (!readable(box, 24)) return 0.0f;
-    float tx = (box[0] + box[3]) * 0.5f, ty = box[1], tz = (box[2] + box[5]) * 0.5f;
-    float dx = tx - x, dy = ty - y, dz = tz - z, far = root(dx * dx + dy * dy + dz * dz);
-    if (far >= 12.0f) return 0.0f;
-    int seen = 0;
-    for (int part = 0; part < 3; part++) {                                 /* feet, middle and head: is there a wall between? */
-        float py = box[1] + (box[4] - box[1]) * (0.1f + 0.4f * (float)part);
-        int open = 1, steps = (int)(far * 2.0f) + 1;
-        for (int i = 1; i < steps && open; i++) {
-            float t = (float)i / (float)steps;
-            int bx = down(x + (tx - x) * t), by = down(y + 0.4f + (py - y - 0.4f) * t), bz = down(z + (tz - z) * t);
-            open = empty_at(b, bx, by, bz);
-        }
-        seen += open;
-    }
-    float hit = (1.0f - far / 12.0f) * (float)seen / 3.0f;
-    return hit > 0.0f ? ((hit * hit + hit) * 0.5f * 7.0f * 12.0f + 1.0f) * through_armor(actor) : 0.0f;
-}
-
-static float eye_distance(float *box, float x, float y, float z) {
-    float dx = (box[0] + box[3]) * 0.5f - x, dy = box[1] + 1.62f - y, dz = (box[2] + box[5]) * 0.5f - z;
-    return root(dx * dx + dy * dy + dz * dz);
-}
-
-static int in_the_way(Someone *all, int n, int x, int y, int z) {
-    for (int i = 0; i < n; i++) {
-        float *box = (float *)PTR(all[i].actor, OFF_BOX);
-        if (readable(box, 24) && box[3] > (float)x && box[0] < (float)x + 1.0f && box[4] > (float)y && box[1] < (float)y + 2.0f &&
-            box[5] > (float)z && box[2] < (float)z + 1.0f) return 1;
-    }
-    return 0;
-}
-
-static void crystal_tick(void *self, void *gm) {
-    uint8_t *lp = local_player();
-    if (!lp || PTR(gm, 8) != lp || !keys_usable()) return;
-    if (g_crystal_wait > 0) { g_crystal_wait--; return; }
-    Someone *all = g_all;
-    Blocks b;
-    float *me = (float *)PTR(lp, OFF_BOX), mine = health(lp);
-    int n = everyone(lp, all, 512);
-    if (!n || mine <= 0.0f || !readable(me, 24) || !blocks_open(lp, &b)) return;
-
-    uint8_t *targets[4];
-    int count = 0;
-    for (int i = 0; i < n && count < 4; i++)
-        if (all[i].type == TYPE_PLAYER && all[i].actor != lp && distance(lp, all[i].actor) < 10.0f && health(all[i].actor) > 0.0f)
-            targets[count++] = all[i].actor;
-    if (!count) return;
-    float least = F32(self, CA_MIN), most_self = F32(self, CA_MAX_SELF);
-    if (most_self > mine - 1.0f) most_self = mine - 1.0f;                     /* never enough to kill you */
-
-    if (U8(self, CA_BREAK)) {
-        uint8_t *best = 0;
-        float score = 0.0f;
-        for (int i = 0; i < n; i++) {
-            if (all[i].type != TYPE_CRYSTAL) continue;
-            float *at = (float *)PTR(all[i].actor, OFF_STATE), *box = (float *)PTR(all[i].actor, OFF_BOX);
-            if (!readable(at, 12) || !readable(box, 24)) continue;
-            float x = (box[0] + box[3]) * 0.5f, y = box[1], z = (box[2] + box[5]) * 0.5f;
-            if (eye_distance(me, x, y + 0.8f, z) > CA_REACH) continue;
-            float self_hurt = blast(&b, lp, x, y, z), hurt = 0.0f;
-            for (int t = 0; t < count; t++) { float d = blast(&b, targets[t], x, y, z); if (d > hurt) hurt = d; }
-            if (hurt >= least && self_hurt <= most_self && hurt - 0.5f * self_hurt > score) { score = hurt - 0.5f * self_hurt; best = all[i].actor; }
-        }
-        if (best) {
-            typedef void (*swing_fn)(void *, uint8_t, int);
-            typedef uint8_t (*attack_fn)(void *, void *, float *);
-            (*(swing_fn **)lp)[VT_SWING / 8](lp, 4, 0);
-            (*(attack_fn *)(*(uint8_t **)gm + ROOMY(VT_ATTACK)))(gm, best, (float *)PTR(best, OFF_STATE));
-            g_crystal_wait = (int)F32(self, CA_DELAY);
-            return;
-        }
-    }
-    if (!U8(self, CA_PLACE)) return;
-
-    Hotbar h;
-    if (!hotbar(lp, &h)) return;
-    int slot = I32(h.supplies, 0x10), crystals = -1;
-    for (int i = 0; i < 9; i++) {
-        int s = i == 0 ? slot : i <= slot ? i - 1 : i;
-        uint8_t *item = item_of(stack_in(&h, s));
-        uint64_t len;
-        const char *s_name = item ? item_name(item, &len) : 0;
-        if (s_name && ends(s_name, len, "end_crystal")) { crystals = s; break; }
-        if (!U8(self, CA_SWITCH)) break;
-    }
-    if (crystals < 0) return;
-
-    int32_t spot[3] = {0, 0, 0};
-    float score = 0.0f;
-    for (int t = 0; t < count; t++) {
-        float *box = (float *)PTR(targets[t], OFF_BOX);
-        if (!readable(box, 24)) continue;
-        int cx = down((box[0] + box[3]) * 0.5f), cy = down(box[1] + 0.01f), cz = down((box[2] + box[5]) * 0.5f);
-        for (int y = cy - 3; y <= cy + 1; y++)
-            for (int x = cx - 4; x <= cx + 4; x++)
-                for (int z = cz - 4; z <= cz + 4; z++) {
-                    float mx = (float)x + 0.5f, my = (float)y + 1.0f, mz = (float)z + 0.5f;
-                    if (eye_distance(me, mx, my, mz) > CA_REACH) continue;
-                    uint8_t *legacy = legacy_at(&b, x, y, z);
-                    if (!legacy) continue;
-                    int id = *(uint16_t *)(legacy + 0x17E);
-                    if ((id != 49 && id != 7) || !empty_at(&b, x, y + 1, z) || !empty_at(&b, x, y + 2, z)) continue;   /* obsidian, bedrock */
-                    if (in_the_way(all, n, x, y + 1, z)) continue;
-                    float hurt = blast(&b, targets[t], mx, my, mz), self_hurt = blast(&b, lp, mx, my, mz), s = hurt - 0.5f * self_hurt;
-                    if (hurt < least || self_hurt > most_self || s <= score) continue;
-                    score = s;
-                    spot[0] = x, spot[1] = y, spot[2] = z;
-                }
-    }
-    if (score <= 0.0f) return;
-    typedef uint64_t (*build_fn)(void *, const int32_t *, uint8_t, uint32_t, uint8_t);
-    if (crystals != slot) select_slot(&h, crystals);
-    (*(build_fn *)(*(uint8_t **)gm + ROOMY(VT_BUILD)))(gm, spot, 1, 0, 0);                           /* on top of it */
-    if (crystals != slot) select_slot(&h, slot);
-    g_crystal_wait = (int)F32(self, CA_DELAY);
-}
-
 /* ---- TargetHUD ------------------------------------------------------------------------------------------------------- */
 
 static struct { char name[32], detail[48]; float hp, full, shown; int show; } g_target;
@@ -1115,7 +968,6 @@ NAME(crit_name, "Criticals")
 NAME(wtap_name, "WTap")
 NAME(reset_name, "JumpReset")
 NAME(strafe_name, "TargetStrafe")
-NAME(crystal_name, "CrystalAura")
 NAME(target_name, "TargetHUD")
 NAME(weapon_name, "AutoWeapon")
 NAME(keeprange_name, "KeepRange")
@@ -1293,7 +1145,7 @@ static void camera_draw(void *self, void *ctx) {              /* every frame, an
     g_camera_on = 1;
 }
 
-enum { AUTOTOOL, REFILL, SAVER, INFO, ALERT, LOW, CRIT, WTAP, RESET, STRAFE, CRYSTAL, TARGET,
+enum { AUTOTOOL, REFILL, SAVER, INFO, ALERT, LOW, CRIT, WTAP, RESET, STRAFE, TARGET,
        WEAPON, KEEPRANGE, JUKE, HITTIMER, SPEED, LONGJUMP, AIRSTRAFE, FASTFALL, PARKOUR, FASTSWIM, CAMERA, COUNT };
 static uint8_t g_added;
 #include "yorune_adding_26_71.h"
@@ -1348,14 +1200,6 @@ void extras_register(void *manager) {
         listen(STRAFE, (void *)strafe_attack, (void *)strafe_move);
         add_bool(m, TS2_JUMP, "Jump", "Hop around", 0);
         add_float(m, TS2_KEEP, "Distance", "Blocks", 2.6f, 1.0f, 5.0f);
-    }
-    if ((m = add_module(manager, CRYSTAL, 0, "CrystalAura", "End crystals", crystal_name, (void *)crystal_tick, (void *)crystal_stop, 0))) {
-        add_bool(m, CA_PLACE, "Place", "Place crystals", 1);
-        add_bool(m, CA_BREAK, "Break", "Blow them up", 1);
-        add_bool(m, CA_SWITCH, "Switch", "From hotbar", 1);
-        add_float(m, CA_MIN, "MinDamage", "To them", 6.0f, 1.0f, 36.0f);
-        add_float(m, CA_MAX_SELF, "MaxSelf", "To you", 10.0f, 0.0f, 36.0f);
-        add_float(m, CA_DELAY, "Delay", "Ticks between", 2.0f, 0.0f, 20.0f);
     }
     if ((m = add_module(manager, TARGET, 1, "TargetHUD", "Target's health", target_name, (void *)target_tick, (void *)target_stop, (void *)target_draw)))
         listen(TARGET, (void *)target_attack, 0);

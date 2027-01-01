@@ -1,6 +1,8 @@
+use crate::character::Character;
 use crate::builds::{scan_dll_builds, strip_verbatim, Compat, DllBuild};
 use crate::lang::{self, t, tf, Msg};
 use crate::launcher_cfg::LauncherConfig;
+use crate::live::Live;
 use crate::logbook;
 use crate::self_update;
 use crate::theme::{
@@ -29,6 +31,8 @@ mod logs_page;
 mod news_page;
 mod settings_page;
 mod sidebar;
+mod skins_page;
+use skins_page::SkinsPage;
 use logs_page::LogsPage;
 use modules_page::ModulesPage;
 use news_page::NewsDesk;
@@ -41,6 +45,8 @@ use sidebar::{Posing, SIDE_W};
 enum Tab {
     Launch,
     Modules,
+    /// your character, and skins
+    Skins,
     /// your own modules, and the offsets
     Create,
     Builds,
@@ -447,6 +453,9 @@ pub struct LauncherApp {
     newer: Newer,
     modules_page: ModulesPage,
     news: NewsDesk,
+    character: Character,
+    skins: SkinsPage,
+    live: Live,
     create: CreatePage,
     settings: SettingsPage,
     window: Window,
@@ -506,7 +515,7 @@ impl LauncherApp {
         ));
 
         let full = app_cfg.start_full || app_cfg.keep_size && app_cfg.was_full;
-        let first = match app_cfg.start_page { 1 => Tab::Modules, 2 => Tab::News, 3 => match app_cfg.last_page { 1 => Tab::Modules, 2 => Tab::Create, 3 => Tab::Builds, 4 => Tab::Theme, 5 => Tab::Logs, 6 => Tab::Settings, _ => Tab::Launch }, _ => Tab::Launch };
+        let first = match app_cfg.start_page { 1 => Tab::Modules, 2 => Tab::News, 3 => match app_cfg.last_page { 1 => Tab::Modules, 2 => Tab::Create, 3 => Tab::Builds, 4 => Tab::Theme, 5 => Tab::Logs, 6 => Tab::Settings, 7 => Tab::Skins, _ => Tab::Launch }, _ => Tab::Launch };
         let mut app = Self {
             art: Art::load(&cc.egui_ctx, pal.accent_rgb),
             mascot: MascotAnim::new(),
@@ -547,6 +556,9 @@ impl LauncherApp {
             newer: Newer::new(),
             modules_page: ModulesPage::new(),
             news: NewsDesk::new(),
+            character: Character::new(),
+            skins: SkinsPage::new(),
+            live: Live::new({ let c = cc.egui_ctx.clone(); move || c.request_repaint() }),
             create: CreatePage::new(),
             settings: SettingsPage::new(),
             window: Window::new(full),
@@ -1002,6 +1014,7 @@ impl LauncherApp {
             self.others.push(Other { pid, label: edition.label() });
         }
         self.watch_games(path.as_deref());
+        self.tick_character();
         self.log_settings(false);
         let alive: HashSet<u32> = self.games.iter().map(|g| g.pid).collect();
         self.skipped.retain(|p| alive.contains(p));
@@ -1147,7 +1160,7 @@ impl eframe::App for LauncherApp {
         if let Some(m) = self.modules_page.modules.as_mut().filter(|m| m.waiting()) {
             m.write();
         }
-        self.cfg.last_page = match self.tab { Tab::Modules => 1, Tab::Create => 2, Tab::Builds => 3, Tab::Theme => 4, Tab::Logs => 5, Tab::Settings => 6, _ => 0 };
+        self.cfg.last_page = match self.tab { Tab::Modules => 1, Tab::Create => 2, Tab::Builds => 3, Tab::Theme => 4, Tab::Logs => 5, Tab::Settings => 6, Tab::Skins => 7, _ => 0 };
         self.cfg.was_full = self.window.full;
         self.cfg.save();
         self.log_settings(true);
@@ -1160,9 +1173,15 @@ impl eframe::App for LauncherApp {
         self.look_for_newer(ctx);
         self.poll_runtime();
         self.tick_modules();
+        self.live.tick(self.cfg.live_players && self.cfg.welcomed, self.games.iter().any(|g| g.loaded));
         self.news.tick(ctx, self.cfg.news && self.cfg.welcomed);
         self.tick_window(ctx);
         self.tick_create(ctx);
+        // a skin picture dropped onto the window
+        let dropped: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().filter_map(|f| f.path.clone()).filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("png"))).collect());
+        if !dropped.is_empty() && self.cfg.welcomed {
+            self.take_skins(&dropped);
+        }
         #[cfg(feature = "shots")]
         self.take_shots(ctx);
 
@@ -1210,7 +1229,10 @@ impl eframe::App for LauncherApp {
                     let full = ui.max_rect();
                     self.drag_area(ui, ctx, full);
                     let cy = full.center().y + 2.0;
-                    self.render_headline(ui, &pal, Rect::from_min_max(Pos2::new(full.left() + 26.0, cy - 16.0), Pos2::new(full.right() - 146.0, cy + 16.0)));
+                    let mut room = Rect::from_min_max(Pos2::new(full.left() + 26.0, cy - 16.0), Pos2::new(full.right() - 146.0, cy + 16.0));
+                    let taken = self.render_live(ui, &pal, room);
+                    room.min.x += if taken > 0.0 { taken + 14.0 } else { 0.0 };
+                    self.render_headline(ui, &pal, room);
                     self.window_buttons(ui, ctx, &pal, full, cy);
                 });
         } else {
@@ -1248,6 +1270,7 @@ impl eframe::App for LauncherApp {
             let mut page = ui.new_child(UiBuilder::new().max_rect(inner));
             match self.tab {
                 Tab::Modules => self.render_modules_tab(&mut page, &pal),
+                Tab::Skins => self.render_skins_tab(&mut page, &pal),
                 Tab::Create => self.render_create_tab(&mut page, &pal),
                 Tab::Builds => self.render_builds_tab(&mut page, &pal),
                 Tab::Theme => self.render_theme_tab(&mut page, &pal),
@@ -1262,6 +1285,9 @@ impl eframe::App for LauncherApp {
             self.announce_newer(ctx, &pal);
         }
 
+        if self.tab == Tab::Launch {
+            self.render_calendar(ctx, &pal);
+        }
         let screen = ctx.screen_rect();
         let top = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::new("frame")));
         if !self.window.full {
@@ -1280,6 +1306,7 @@ impl LauncherApp {
         let tabs = [
             (Tab::Launch, "Play"),
             (Tab::Modules, "Modules"),
+            (Tab::Skins, "Skins"),
             (Tab::Create, "Create"),
             (Tab::Builds, "Builds"),
             (Tab::Theme, "Menu style"),
@@ -1330,7 +1357,11 @@ impl LauncherApp {
             x += w + 3.0;
         }
 
-        self.render_headline(ui, pal, Rect::from_min_max(Pos2::new(x + 10.0, cy - 19.0), Pos2::new(full.right() - 146.0, cy + 19.0)));
+        let mut room = Rect::from_min_max(Pos2::new(x + 10.0, cy - 19.0), Pos2::new(full.right() - 146.0, cy + 19.0));
+        // the headline needs 50 at least
+        let taken = self.render_live(ui, pal, Rect::from_min_max(room.min, Pos2::new(room.right() - if self.cfg.news { 60.0 } else { 0.0 }, room.bottom())));
+        room.min.x += if taken > 0.0 { taken + 10.0 } else { 0.0 };
+        self.render_headline(ui, pal, room);
         self.window_buttons(ui, ctx, pal, full, cy);
     }
 
@@ -1632,6 +1663,11 @@ impl LauncherApp {
             );
         }
 
+        if !credits_mc && self.cfg.welcomed && !self.busy && self.has_character() {
+            let room = Rect::from_min_max(Pos2::new(col_right + 24.0, area.top() + 18.0), area.max - Vec2::new(26.0, 20.0));
+            self.render_you(ui, pal, room);
+            return;
+        }
         if !credits_mc && self.cfg.welcomed && (self.busy || self.dll_loaded) {
             let room = Rect::from_min_max(Pos2::new((col_right + 20.0).min(area.right() - 260.0), area.top() + 24.0), area.max - Vec2::new(26.0, 18.0));
             let pose = if self.busy { "leap" } else { "stand" };
@@ -1639,8 +1675,9 @@ impl LauncherApp {
             return;
         }
 
-        let h = (area.height() * 0.97).min(area.width() * 0.56);
         let set_aspect = self.art.play_mascot.hood.aspect_ratio();
+        // beside the cards, never behind them
+        let h = (area.height() * 0.97).min(area.width() * 0.56).min((area.right() - col_right - 4.0) * 1.06 / set_aspect);
         let w = h * set_aspect;
         let spot = Rect::from_min_size(Pos2::new(area.right() - w - 8.0, area.bottom() - h), Vec2::new(w, h));
         theme::mascot_dark_backdrop(&ui.painter().with_clip_rect(area), area, pal, spot);
@@ -2003,6 +2040,10 @@ impl LauncherApp {
             };
             ui.label(RichText::new(self.status_line.shown()).font(bold(14.0)).color(col));
         }
+        if ui.available_height() > 104.0 && !several {
+            ui.add_space(6.0);
+            self.render_play_time(ui, pal, col_w);
+        }
         if side {
             self.render_active(ui, pal);
         }
@@ -2277,12 +2318,26 @@ impl LauncherApp {
         let mut remove_dir: Option<usize> = None;
         let selected = self.cfg.selected_dll.clone().unwrap_or_default();
         let list_h = (ui.available_height() - 88.0).max(160.0);
+        if self.builds.is_empty() {
+            // nothing to list: what to do, in the middle, with her beside it
+            let (r, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), list_h), Sense::hover());
+            card(ui.painter(), pal, r, pal.paper_light);
+            if self.cfg.show_halftone {
+                theme::halftone(&ui.painter().with_clip_rect(r.shrink(pal.line + 1.0)), r.shrink(pal.line + 3.0), pal, self.cfg.halftone_strength * 0.8);
+            }
+            let half = r.center().x - 10.0;
+            self.render_pose(ui, pal, "builds", "look", Rect::from_min_max(r.min + Vec2::new(20.0, 22.0), Pos2::new(half - 20.0, r.bottom() - 14.0)));
+            let mut words = ui.new_child(UiBuilder::new().max_rect(Rect::from_min_max(Pos2::new(half, r.center().y - 74.0), r.max - Vec2::splat(20.0))));
+            words.add(Label::new(RichText::new(t("No build chosen")).font(black(24.0)).color(pal.ink)).wrap());
+            words.add_space(4.0);
+            words.add(Label::new(RichText::new(t("No builds here yet. Add a DLL, or a folder that has one.")).font(body(14.5)).color(pal.ink_soft)).wrap());
+            words.add_space(12.0);
+            if accent_button(&mut words, pal, "Add DLL", true).clicked() {
+                self.pick_dll();
+            }
+        } else {
 
         ScrollArea::vertical().id_salt("builds").max_height(list_h).auto_shrink([false, false]).show(ui, |ui| {
-            if self.builds.is_empty() {
-                ui.add_space(36.0);
-                label(ui, pal, "No builds here yet. Add a DLL, or a folder that has one.");
-            }
             for b in &self.builds {
                 let path = b.path.to_string_lossy().into_owned();
                 let on = path.eq_ignore_ascii_case(&selected);
@@ -2330,6 +2385,7 @@ impl LauncherApp {
                 }
             }
         });
+        }
 
         ui.add_space(6.0);
         section_label(ui, pal, "WATCHED FOLDERS");
@@ -3153,16 +3209,16 @@ impl LauncherApp {
             return self.news_shots(ctx, frame, EACH);
         }
         if std::env::var_os("YORUNE_SHOTS_PAGES").is_some() {
-            if step >= 14 {
+            if step >= 20 {
                 std::process::exit(0);
             }
             self.cfg.welcomed = true;
             self.cfg.check_updates = false;
             if frame % EACH == 0 {
-                let order = [Tab::Launch, Tab::Modules, Tab::Modules, Tab::Modules, Tab::Builds, Tab::Theme, Tab::Logs, Tab::Updates, Tab::Settings, Tab::Credits, Tab::Modules, Tab::Launch, Tab::Launch, Tab::Modules];
+                let order = [Tab::Launch, Tab::Modules, Tab::Modules, Tab::Modules, Tab::Builds, Tab::Theme, Tab::Logs, Tab::Updates, Tab::Settings, Tab::Credits, Tab::Modules, Tab::Launch, Tab::Launch, Tab::Modules, Tab::Skins, Tab::Skins, Tab::Launch, Tab::Launch, Tab::Launch, Tab::Settings];
                 self.open_tab(order[step]);
-                self.cfg.launcher_theme = if step == 10 { 6 } else { 0 };
-                self.cfg.language = if step == 13 { 5 } else { 0 };
+                self.cfg.launcher_theme = if matches!(step, 10 | 15 | 18) { 6 } else { 0 };
+                self.cfg.language = if step == 13 { 5 } else if matches!(step, 15 | 18) { 4 } else { 0 };
                 self.cfg.layout = (step == 12) as u8;
                 lang::set(self.cfg.language);
                 self.newer.release = self_update::Release::for_pictures().filter(|_| step >= 3);
@@ -3174,6 +3230,11 @@ impl LauncherApp {
                 self.newer.progress = Some(0.42);
             } else {
                 self.newer.progress = None;
+            }
+            let (y, m, _) = crate::character::date_of(crate::character::today());
+            self.skins.show_days(if step == 16 { 9 } else { i64::from(step == 17) * 3 }, matches!(step, 17 | 18).then_some(if step == 17 { (y - i64::from(m == 1), if m == 1 { 12 } else { m - 1 }) } else { (y, m) }));
+            if step == 19 && frame % EACH == 0 {
+                self.open_settings(Some(settings_page::Part::News));
             }
             match step {
                 1 => self.modules_page.show_for_pictures(0, "Killaura", ""),

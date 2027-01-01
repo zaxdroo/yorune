@@ -4,9 +4,10 @@ use super::*;
 pub(super) const SIDE_W: f32 = 212.0;
 const ROW_H: f32 = 37.0;
 
-const TABS: [(Tab, &str); 9] = [
+const TABS: [(Tab, &str); 10] = [
     (Tab::Launch, "Play"),
     (Tab::Modules, "Modules"),
+    (Tab::Skins, "Skins"),
     (Tab::Create, "Create"),
     (Tab::Builds, "Builds"),
     (Tab::Theme, "Menu style"),
@@ -90,11 +91,16 @@ impl LauncherApp {
         let room = Rect::from_min_max(Pos2::new(left - 6.0, y), Pos2::new(left + width + 6.0, line.top() - 4.0));
         let asleep = self.last_touch.elapsed() > Duration::from_secs(75);
         let pose = match self.tab {
-            Tab::Launch | Tab::Updates | Tab::Credits => None,
+            // where you stand on the page yourself, she sits here
+            Tab::Launch if !self.has_character() || self.busy => None,
+            Tab::Updates | Tab::Credits => None,
             Tab::Builds if self.update.is_some() => None,
             Tab::Modules if self.modules_page.nothing_found => None,
             _ if !self.cfg.side_mascot => None,
             _ if asleep && self.cfg.mascot_naps => Some("nap"),
+            Tab::Launch => Some("play"),
+            Tab::Skins if self.character.shown("").is_none() && self.character.owned.is_empty() => None,
+            Tab::Skins => Some("paint"),
             Tab::Modules => Some("play"),
             Tab::Builds => Some("box"),
             Tab::Theme => Some("paint"),

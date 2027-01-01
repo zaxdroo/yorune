@@ -1,32 +1,42 @@
-A Seed tab that finds structures and walks you there, a much better XrayBot, and Fly that works again.
+Your own character in the launcher, a Build tab that puts up whole builds for you, and two new modules.
 
-## New
+## Launcher
 
-- **Seed tab** in the menu. It finds the world's seed by itself and lists the nearest structures with icons, distance and coordinates: villages, monuments, strongholds, ancient cities, trial chambers, fortresses and more, 22 kinds in all.
-- **Take me there** walks you to the structure you picked. It goes around caves, climbs ladders and opens doors, and with "Take loot" on it empties the chests when it arrives.
-- **AimAssist** helps you aim with a sword. It is softer than Aimbot and lets go when you pull the mouse away.
-- **Hitbox** and **Fly** have a "ServerSide" switch that makes them count in worlds running on your own computer. It does nothing on other people's servers.
+- **Your character** stands on the Play page in 3D, with your name above it. Drag to turn it, click to say hello. The client reads your skin and name while you play, so there is nothing to type in.
+- **Skins page.** Import skin pictures with a button or by dropping them onto the launcher. **Use in Minecraft** hands one to the game as a skin pack, and you pick it there in the Dressing Room.
+- **Play time.** See how long you played on any day, week by week or in a calendar. Days from before this version are filled in from the launcher's own log.
+- **Live players.** The top of the window shows how many people are playing with Yorune right now.
+- Pages are better balanced, and the cat girl no longer hides behind the cards.
 
-## XrayBot
+## Build tab
 
-- It fights back, eats, and covers itself when it's losing. It also knows piglins, brutes and hoglins now.
-- Set how many stacks of each ore you want, where it should end up, and a chest it fills.
-- It gets out of lava, and builds over water or closes it off.
-- It no longer leaves ancient debris half mined or forgets drops when you have a fast pickaxe.
-- It doesn't walk in circles on grass, flowers and slabs any more, and decides on the next ore much faster.
+- Pick one of seven ready builds (farms, a stone generator, a house, a nether portal and more) or import your own: `.mcstructure`, `.schem`, `.litematic` or `.nbt`.
+- The preview shows it in the world with the real block textures: green for what you have, red for what is missing.
+- **The bot builds it.** It climbs, plants, sets redstone, hangs banners, clears trees that are in the way, and takes its own pillars down at the end.
+- **Use chests** counts materials that lie in chests, and the bot fetches them.
+- In Creative in your own worlds the blocks come by themselves. **Get it all** puts everything for a build in your bag, or in chests beside it if it doesn't fit.
+- It remembers where a build stands, also after a restart.
+
+## New modules
+
+- **AutoCrystal** places and pops end crystals where you aim while you hold right click.
+- **LagSwitch** holds back what you send for a moment and then lets it all go at once.
 
 ## Fixed
 
-- Fly did nothing on 26.71.
-- Aimbot, BowAimbot, AntiAFK and SwordBot can turn the camera again.
-- LowHealth, AutoTotem, SwordBot and TargetHUD read health and hunger correctly.
-- The launcher notices Minecraft Preview and makes a client for it. A few modules are off there, and it's still experimental.
+- Items from the Items tab, "Get them" and `.dupe` jumped back when you moved them. They now work like normal items.
+- Enchanting the item in your hand now counts for everybody in your world, not only on your screen.
+- After switching worlds, Fly, Hitbox's server side and item changes could mistake a friend for you.
+- **Blink** and **CrystalAura** are repaired for 26.71.
+- The bot that walks to a structure walls itself in when it arrives, and counts what the trip really needs.
 
 ## Good to know
 
-- Climbing ladders, opening doors and emptying chests passed my scripted tests, but haven't been tried in the real game yet. If the bot gets stuck, send me `%LOCALAPPDATA%\Yorune\Logs\xraybot.txt`.
-- Structures with a "?" may not be there. Heights are estimates.
-- Some servers send a wrong seed or none, so the list can be wrong or empty there.
+- The Build tab's bot was mostly tested in made-up worlds and only for a short while in the real game. If it gets stuck, send me `%LOCALAPPDATA%\Yorune\Logs\xraybot.txt`.
+- "Use in Minecraft", LagSwitch, AutoCrystal and the repaired Blink and CrystalAura haven't been tried in the real game yet.
+- Looks from the Character Creator with extra parts can't be shown in the launcher. You can import a skin picture instead.
+- Spawning items, "Get it all" and blocks that come by themselves work only in worlds you host.
+- The live counter uses a free public service (Abacus). While you play, the launcher tells it "one more", without a name or an account. Like any website it sees your internet address. Turn it off under Settings, News and updates.
 
 ## Install
 

@@ -91,19 +91,24 @@ impl LauncherApp {
     pub(super) fn render_active(&mut self, ui: &mut egui::Ui, pal: &Palette) {
         let Some(m) = &self.modules_page.modules else { return };
         let on: Vec<(usize, String)> = m.list.iter().enumerate().filter(|(_, x)| x.name != "ClickGui" && m.is_on(&x.name)).map(|(i, x)| (i, x.name.clone())).collect();
-        ui.add_space(14.0);
+        // as many rows as there is room for
+        let most = ((((ui.available_height() - 46.0) / 34.0).floor().max(0.0) as usize) * 4).saturating_sub(1).min(15);
+        if most == 0 {
+            return;
+        }
+        ui.add_space(12.0);
         section_label(ui, pal, &format!("{}  {}", t("MODULES THAT ARE ON"), on.len()));
         ui.add_space(2.0);
         let mut open = None;
         let mut page = false;
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
-            for (i, name) in on.iter().take(12) {
+            for (i, name) in on.iter().take(most) {
                 if theme::chip(ui, pal, name, false).clicked() {
                     open = Some(*i);
                 }
             }
-            if theme::chip(ui, pal, if on.len() > 12 { "..." } else { "+" }, true).on_hover_text(t("Modules")).clicked() {
+            if theme::chip(ui, pal, if on.len() > most { "..." } else { "+" }, true).on_hover_text(t("Modules")).clicked() {
                 page = true;
             }
         });

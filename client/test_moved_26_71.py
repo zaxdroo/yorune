@@ -15,14 +15,14 @@ from test_extras_26_71 import BASE, DISABLE, ENABLE, OWNERS, Play, TICK, TYPES, 
 
 
 def plain_code(d, at):
-    """`mov byte ptr [rsp + 0x1xx], 0` has the bytes c6 84 24 xx 01 00 00 00, which read like 0x1xx2484c6. Only that, and only where the code
+    """`mov byte ptr [rsp + 0x1xx], 0` has the bytes c6 84 24 xx 01 00 00 00, which read like 0x1xx2484c6, and `cmp byte ptr [rsp + 0x1xx], 0` has 80 bc 24 xx 01 00 00 00. Only those, and only where the code
     before it leads exactly there. (The build scripts refuse real addresses as well, before the parts are put together.)"""
-    if d[at:at + 3] != b"\xc6\x84\x24" or d[at + 7] != 0: return False
+    if d[at:at + 3] not in (b"\xc6\x84\x24", b"\x80\xbc\x24") or d[at + 7] != 0: return False
     from capstone import CS_ARCH_X86, CS_MODE_64, Cs
     ends = 0
     for back in range(24, 72):
         for i in Cs(CS_ARCH_X86, CS_MODE_64).disasm(d[at - back:at + 8], 0):
-            if i.address == back: ends += i.mnemonic == "mov" and i.size == 8
+            if i.address == back: ends += i.mnemonic in ("mov", "cmp") and i.size == 8 and "byte ptr [rsp + " in i.op_str
     return ends >= 24
 
 
@@ -72,6 +72,51 @@ def aim():
         w.stubs[at] = lambda answer=answer: answer; w.mu.hook_add(UC_HOOK_CODE, w.on_code, begin=at, end=at); w.q(BASE + imported, at)
     for slot in (0x40, 0x78, 0x80, 0xE8): w.run("XrayBot", slot)
     check_that("switched off, it runs through and leaves your clicks alone", w.u(w.gm) == before)
+
+
+def lag():
+    print("LagSwitch, the real client file at another address")
+    from unicorn.x86_const import UC_X86_REG_R9
+    from unicorn import UC_HOOK_CODE
+    w = world(); came = []; clock = [1000000]; SEND = 0x2B96420
+    for at, answer in ((BASE + 0x26A0, lambda: clock[0]), (fix.GAME + 0x9450, lambda: (came.append(w.text(w.reg(UC_X86_REG_R9))), 0)[1]), (fix.GAME + 0x9460, lambda: 0x90)):
+        if at not in w.stubs: w.mu.hook_add(UC_HOOK_CODE, w.on_code, begin=at, end=at)
+        w.stubs[at] = answer
+    check_that("the function that sends your packets is hooked", SEND in w.hooked)
+    net, to, packet, table = w.alloc(16), w.alloc(0xB0), w.alloc(0x80), w.alloc(0x40); w.q(packet, table), w.q(table + 8, fix.GAME + 0x9460)
+    switch = w.mods["LagSwitch"]; plain = w.u(switch); mine = w.alloc(40 * 8); w.mu.mem_write(mine, bytes(w.mu.mem_read(plain, 40 * 8)))
+    def turn(on):                                                          # the client's own switch needs more of the client than there is here
+        at = fix.GAME + 0x9470 + 16 * on
+        if at not in w.stubs: w.mu.hook_add(UC_HOOK_CODE, w.on_code, begin=at, end=at)
+        w.stubs[at] = lambda: int(on); w.q(mine + 0xC8, at); w.q(switch, mine)
+        w.run("LagSwitch", ENABLE if on else DISABLE)
+    def send(words):
+        clock[0] += 50; w.call(w.u(w.u(switch) + 0xD8), switch, packet); w.call(w.hooked[SEND], net, to, packet, w.string(words))
+    turn(False); send("one"); check_that("off: your packets go out", came == ["one"])
+    turn(True); [send(x) for x in ("two", "a longer text than fits inside", "four")]; check_that("on: they wait", came == ["one"])
+    w.run("LagSwitch", 0x78), w.run("LagSwitch", 0x80), w.run("LagSwitch"); check_that("it says so", any("3 waiting" in x for x in w.drawn))
+    turn(False); send("five"); check_that("off again: all of them, in order", came == ["one", "two", "a longer text than fits inside", "four", "five"])
+
+
+def build():
+    print("The Build page's part, the real client file at another address")
+    from unicorn import UC_HOOK_CODE
+    from unicorn.x86_const import UC_X86_REG_RAX, UC_X86_REG_RCX
+    w = world(); w.most = 60_000_000; w.slots += [None] * 27; big = 0x30000000; w.mu.mem_map(big, 0x800000); w.mapped.append((big, 0x800000)); left = [big]
+    def new():                                                              # the plan needs more memory than there is here
+        n = w.reg(UC_X86_REG_RCX); at = left[0] if n > 0x10000 else w.alloc(n)
+        if n > 0x10000: left[0] += (n + 31) & ~15
+        return at
+    w.stubs[BASE + 0x2BE4F0] = new
+    for at, imported, answer in ((fix.GAME + 0x9600, 0x339FD8, fix.GAME), (fix.GAME + 0x9610, 0x339FE0, 0)):       # GetModuleHandleW and GetProcAddress: no files here
+        w.stubs[at] = lambda answer=answer: answer; w.mu.hook_add(UC_HOOK_CODE, w.on_code, begin=at, end=at); w.q(BASE + imported, at)
+    ask = lambda what, v=0: (w.mu.mem_write(more, struct.pack("<i", v)), w.call(BASE + 0x4F0020, what, more), w.reg(UC_X86_REG_RAX))[2]
+    more = w.alloc(16); facts = ask(0); n = lambda i: struct.unpack("<i", bytes(w.mu.mem_read(facts + 4 * i, 4)))[0]
+    check_that("seven builds come with it", n(0) == 7 and n(1) == 7)
+    sizes = []
+    for i in range(7): ask(1, i); sizes.append(n(6))
+    check_that(f"each of them can be made {sizes}", sizes == [248, 136, 32, 198, 14, 20, 36] and n(2) == 6)
+    ask(2); ask(5); ask(3); w.run("XrayBot"), w.run("XrayBot", 0x80), w.run("XrayBot", 0x78); check_that("shown, turned and started, it runs through", True)
 
 
 def mouse(function, component, delta):
@@ -130,6 +175,10 @@ if __name__ == "__main__":
     try: aim()
     except Exception as error: check_that(f"AimAssist ran to the end ({type(error).__name__}: {error})", False)
     if not FILE:
+        try: build()
+        except Exception as error: check_that(f"the Build page's part ran to the end ({type(error).__name__}: {error})", False)
+        try: lag()
+        except Exception as error: check_that(f"LagSwitch ran to the end ({type(error).__name__}: {error})", False)
         try: turning()
         except Exception as error: check_that(f"turning ran to the end ({type(error).__name__}: {error})", False)
     extras.PARTS = (extras.registering, extras.bots, extras.crystalaura, extras.blockinfo, extras.targetstrafe, extras.autotool)

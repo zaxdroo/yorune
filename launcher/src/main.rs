@@ -2,8 +2,10 @@
 
 mod app;
 mod builds;
+mod character;
 mod data_dir;
 mod lang;
+mod live;
 mod lang_table;
 mod launcher_cfg;
 mod logbook;

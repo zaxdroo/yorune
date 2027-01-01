@@ -2,8 +2,8 @@
 window.MODULES = {
 Combat: {
   AimAssist: "Helps you aim with a sword, softly.", Aimbot: "Aims at the nearest entity.", AntiCrystal: "Takes less damage from end crystals.", AutoClicker: "Clicks for you.",
-  AutoMace: "Handles mace hits for you.", AutoWeapon: "Takes out your best weapon when you attack.", BowAimbot: "Aimbot, but for bows.",
-  Criticals: "Lands hits while you fall, so they crit.", CrystalAura: "Places and pops end crystals.", FastThrow: "Throws items faster.",
+  AutoCrystal: "Places and pops end crystals where you aim.", AutoMace: "Handles mace hits for you.", AutoWeapon: "Takes out your best weapon when you attack.", BowAimbot: "Aimbot, but for bows.",
+  Criticals: "Lands hits while you fall, so they crit.", CrystalAura: "Finds enemies and blows them up with crystals.", FastThrow: "Throws items faster.",
   Hitbox: "Makes targets easier to hit.", Juke: "Sidesteps while you fight, so you're harder to hit.",
   JumpReset: "Jumps when you get hit, to cut knockback.", KeepRange: "Stops you running too close to your target.",
   Killaura: "Attacks entities around you.", PearlTracker: "Teleports you to pearls thrown nearby.", Reach: "Hits from further away.",
@@ -54,6 +54,7 @@ Misc: {
   AutoFish: "Reels in fish for you.", Automatic: "Automatic helpers for Hive games.", Blink: "Holds your packets, then sends them together.",
   Breaker: "Destroys certain blocks around you.", Derp: "Makes your head go silly.", EditionFaker: "Changes which device you appear to use.",
   FastEat: "Eats faster.", Freecam: "Moves the camera without moving you.", MessageLogger: "Saves chat to a file.", MurderTool: "Helps in murder mystery games.",
+  LagSwitch: "Holds what you do for a moment, then sends it all at once.",
   NBT: "Copies the data of what you're looking at.", Nick: "Changes your name on your own screen.", NoPacket: "Stops inventory packets.",
   OffhandAllow: "Any item in your off hand.", PlayerAlert: "Tells you when players are near.", Teleport: "Teleports to the block you click.", Timer: "Speeds the game up."
 },

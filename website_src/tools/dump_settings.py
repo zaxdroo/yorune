@@ -14,7 +14,7 @@ STUB, DONE, TLS = 0x700000, 0x700100, 0x710000
 KIND = {0: "float", 3: "int", 4: "bool", 6: "choice"}
 
 mu = Uc(UC_ARCH_X86, UC_MODE_64)
-mu.mem_map(0, 0x10000); mu.mem_map(0x100000, 0x200000); mu.mem_map(0x700000, 0x100000); mu.mem_map(0x1000000, 0x6000000); mu.mem_map(BASE, 0x500000)
+mu.mem_map(0, 0x10000); mu.mem_map(0x100000, 0x200000); mu.mem_map(0x700000, 0x100000); mu.mem_map(0x1000000, 0x6000000); mu.mem_map(BASE, 0x600000)
 for vs, va, rs, raw in d.secs.values(): mu.mem_write(BASE + va, d.d[raw:raw + min(rs, vs)])
 mu.mem_write(STUB, b"\x31\xc0\xc3"); mu.mem_write(TLS, struct.pack("<Q", TLS + 0x1000) * 64)
 mu.reg_write(UC_X86_REG_GS_BASE, TLS); mu.mem_write(TLS + 0x58, struct.pack("<Q", TLS + 0x200)); mu.mem_write(TLS + 0x200, struct.pack("<Q", TLS + 0x1000) * 16)

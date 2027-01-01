@@ -75,14 +75,15 @@ static void sky_take(uint8_t *me, uint8_t *reg, uint32_t id) {
 static uint64_t server_move(uint32_t *entity, uint8_t *told, void *user, uint8_t *rules, void *ride, float *state, uint8_t **view) {
     typedef uint8_t (*fn)(void *);
     uint8_t *m = g_sky.fly, *reg, *owner, *me = 0;
-    int on = m && g_sky.wanted && (*(fn **)m)[0xC8 / 8](m);
-    if ((on || g_sky.who) && readable(entity, 4) && readable(view, 8) && *view) {
+    int on = m && g_sky.wanted && (*(fn **)m)[0xC8 / 8](m), hand = hand_wanted();
+    if ((on || g_sky.who || hand) && readable(entity, 4) && readable(view, 8) && *view) {
         reg = *view + 0x30;
         owner = element(pool(reg, MC_ACTOR_OWNERS), *entity, 8);
         me = owner ? *(uint8_t **)owner : 0;
         if (!readable(me, 0x600) || PTR(me, OFF_REGISTRY) != reg || U8(me, OFF_REMOVED) || !on_server(me) || !is_me(me)) me = 0;
     }
     if (!me) return g_sky.check(entity, told, user, rules, ride, state, view);
+    if (hand) hand_server(me);
     int mode = I32(m, FLY_MODE);
     if (on && (mode == 0 || mode == 6)) sky_give(me, reg, *entity);
     else if (g_sky.who) sky_take(me, reg, *entity);
