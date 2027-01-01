@@ -56,7 +56,7 @@ bash build.sh
 
 ## How the updater works
 
-Every Minecraft update moves the code and data the client uses. `client/Yorune_26_71.dll` carries a list of the 311 values it needs, with fingerprints of the game functions around them. The launcher looks for those functions in the installed game and reads the new numbers out of them. Several clues have to agree. What it can't find is switched off, and if something the whole client needs is missing, it makes nothing.
+Every Minecraft update moves the code and data the client uses. `client/Yorune_26_71.dll` carries a list of the 312 values it needs, with fingerprints of the game functions around them. The launcher looks for those functions in the installed game and reads the new numbers out of them. Several clues have to agree. What it can't find is switched off, and if something the whole client needs is missing, it makes nothing.
 
 On scrambled copies of 26.71 it gave no wrong values. Between two real versions of Mojang's server program (1.26.71 and the 1.27 preview), 3 of 6,000 answers were wrong with the most helpful clue, text, switched off. It hasn't been tried in a real newer game yet. `bash porter/test.sh` repeats that test.
 

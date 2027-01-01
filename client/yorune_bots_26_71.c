@@ -89,6 +89,8 @@ void bots_entry_table(void) {
 #define MC_LOOK_TELL         0x5C132C0u  /* (name of a look with its number, player): he is told as soon as it is ready. It takes the letters for itself */
 #define MC_NAME_COPY         0x104E490u  /* (to, from): letters that belong to the game */
 #define VT_CI_NUMBER         0x8A0u      /* ClientInstance: which player at this computer, 0 for the first */
+#define MC_CLIENT_SKIN       0x83B213ABu /* ClientSkin: a skin made ready to be drawn. In the registry of OFF_MC_REGISTRY: +4 how many wear it, +0x50 the skin, held, +0x70 its picture */
+#define CLIENT_SKIN_SIZE     0x180u
 #define PACKET_SKIN          0x5D        /* PlayerSkinPacket: whose at 0x30, the skin held twice over at 0x40 */
 #define MC_USER_ID           0x0B845379u /* UserEntityIdentifierComponent: +0xB8 the 16 bytes that tell players apart */
 #define USER_ID_SIZE         0x250u

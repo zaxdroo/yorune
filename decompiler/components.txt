@@ -29,6 +29,7 @@ BreathableComponent
 CameraComponent
 CameraRenderComponent
 CanStandOnSnowFlagComponent
+ClientSkin
 CollidableMobComponent
 CollisionFlagComponent
 CurrentSwimAmountComponent

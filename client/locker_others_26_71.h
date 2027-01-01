@@ -11,7 +11,7 @@
 
 typedef struct { LPerson p; uint32_t id; uint8_t there; } Other;
 static Other g_more[MORE_MOST];
-static struct { int64_t next_look, changed_at, since; uint32_t told, now; uint8_t *who; int n; } g_tell;
+static struct { int64_t next_look, changed_at, since; uint32_t told, now; uint8_t *who, *skin; int n, again; } g_tell;
 
 static int tag_letter(int v) { v &= 31; return v < 26 ? 'a' + v : '2' + v - 26; }
 static int tag_value(char c) { return c >= 'a' && c <= 'z' ? c - 'a' : c >= '2' && c <= '7' ? c - '2' + 26 : -1; }
@@ -127,6 +127,13 @@ static void others_world(uint8_t *lp) {
     g_lk_p = 0;
 }
 
+/* Is this the one we put on? The server may send it back to us: then it is another copy of it. */
+static int room_ours(uint8_t *skin) {
+    uint64_t n, k = length(g_lr.mark);
+    const char *id = tag_text(skin + 0x20, &n);
+    int8_t worn[LK_WORN], walk;
+    return id && ((k && ends(id, n, g_lr.mark)) || (n >= TAG_LETTERS && g_lr.given_ref && tag_read(id + n - TAG_LETTERS, worn, &walk)));
+}
 /* ---- telling them ------------------------------------------------------------------------------------------------------------------------- */
 
 /* Sends your skin as it is, its name saying what you have on. Everybody with Yorune draws it. */
@@ -169,12 +176,17 @@ static int tell_send(uint8_t *lp, int outfit) {
 /* Once a tick. They hear of it when you have left it alone for three seconds, and not more often than every ten: the game may write into the chat
  * that you changed your skin. */
 static void tell_tick(uint8_t *lp) {
-    if (g_tell.who != lp) { g_tell.who = lp; g_tell.told = g_tell.now = 0; g_tell.changed_at = g_tell.since = g_lk.now; g_lr.shared_at = 0; }
+    if (g_tell.who != lp) { g_tell.who = lp; g_tell.skin = 0; g_tell.again = 0; g_tell.told = g_tell.now = 0; g_tell.changed_at = g_tell.since = g_lk.now; g_lr.shared_at = 0; }
     uint32_t outfit = (uint32_t)(g_you.walk + 1);
     for (int i = 0; i < LK_WORN; i++) outfit = outfit * 257u + (uint32_t)(g_you.worn[i] + 1);
     if (!g_lr.share) outfit = 0;                              /* kept to yourself: as if nothing were on */
     if (outfit != g_tell.now) { g_tell.now = outfit; g_tell.changed_at = g_lk.now; }
     int skin = g_lr.to_share && g_lr.share;
+    uint8_t *on = tag_skin(lp);
+    if (on != g_tell.skin) {                                  /* the server put your first one on again: nobody knows any more what you wear */
+        if (g_tell.skin && on && g_tell.told && !room_ours(on) && g_lk.now - g_lr.shared_at > 10000 && g_tell.again < 3) { g_tell.again++; g_tell.told = 0; g_tell.changed_at = g_lk.now; }
+        g_tell.skin = on;
+    }
     if (!text_is(g_lr.skin, g_lr.given) && g_lk.now - g_tell.since < 9000) return;      /* your skin is about to be put on: both in one */
     if ((outfit == g_tell.told && !skin) || g_lk.in_room || g_lr.given_wait > 10 || g_lk.now - g_tell.changed_at < 3000 || (skin && g_lk.now - g_lr.given_at < 3000) || (g_lr.shared_at && g_lk.now - g_lr.shared_at < 10000)) return;
     g_lr.shared_at = g_lk.now; g_lr.to_share = 0;

@@ -137,6 +137,7 @@ static struct {
     char skin[64];                                         /* its name, empty: the game's own */
     char given[64];                                        /* the one that is on */
     uint8_t *given_to, *given_ref; uint8_t *own; uint32_t own_size; int given_wait, given_turn;
+    char first[64]; int again;                             /* the name of the one the game gave you; how often the server put that one on again */
     char mark[8];                                          /* how the name of the one we put on ends */
     uint8_t share, to_share; int64_t given_at, shared_at;  /* do the others see it? Is there something to tell them? */
 } g_lr = {.over = -1, .shown = -1, .share = 1};

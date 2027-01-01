@@ -143,13 +143,6 @@ static uint8_t *room_mine(uint8_t *lp, uint32_t *side) {
     *side = w;
     return skin;
 }
-/* Is this the one we put on? The server may send it back to us: then it is another copy of it. */
-static int room_ours(uint8_t *skin) {
-    uint64_t n, k = length(g_lr.mark);
-    const char *id = tag_text(skin + 0x20, &n);
-    int8_t worn[LK_WORN], walk;
-    return id && ((k && ends(id, n, g_lr.mark)) || (n >= TAG_LETTERS && g_lr.given_ref && tag_read(id + n - TAG_LETTERS, worn, &walk)));
-}
 /* What a skin looks like in the game has a name: "minecraft:player.0." and that of the skin. It exists only a moment after the skin is made ready; you
  * put on what does not exist yet, and would be drawn purple for good if nobody told you when it is there. The game asks for it in the same way. */
 typedef struct { const char *at; uint64_t none, size, cap; uint8_t kind, pad[7]; } LookText;
@@ -176,6 +169,37 @@ static void room_tell(uint8_t *lp, const char *look, int n, uint32_t copy, uint3
     ((copy_fn)(game_base() + copy))(&name.text, &from);
     ((tell_fn)(game_base() + tell))(&name, lp);
 }
+/* What is ready to be drawn is found by the name of its skin, and keeps hold of the skin itself. Painting and renaming that skin would hand the
+ * new name to the old one, whose picture is there already: the new picture is never sent to the graphics card, and you are purple. So the old one
+ * gets an empty skin that has the old name. The game then makes a new one for you, and throws the old one away by itself.
+ * Gives the name the game is to let go of, or 0 when that is not possible. */
+static uint8_t *room_part(uint8_t *ci, uint8_t *skin, const char *id, uint64_t n, uint32_t copy) {
+    typedef void *(*create_fn)(Shared *, int);
+    typedef void (*copy_fn)(void *, const void *);
+    uint8_t *mc = PTR(ci, OFF_CI_MINECRAFT), *reg = readable(mc, OFF_MC_REGISTRY + 8) ? PTR(mc, OFF_MC_REGISTRY) : 0, *list = reg ? pool(reg + 0x30, MC_CLIENT_SKIN) : 0;
+    if (!list) return 0;
+    uint32_t *ids = (uint32_t *)PTR(list, 0x20);
+    uint8_t **pages = (uint8_t **)PTR(list, 0x50), *empty = 0;
+    int count = (int)(((uint32_t *)PTR(list, 0x28)) - ids);
+    Shared packet = {0, 0};
+    for (int i = 0; i < count && i < 4096; i++) {
+        uint8_t *e = ids[i] > 0xFFFBFFFFu ? 0 : pages[i >> 7] + (uint32_t)(i & 127) * CLIENT_SKIN_SIZE;
+        if (!e || PTR(e, 0x50) != skin) continue;
+        if (!packet.ptr) {
+            LookText from = {id, 0, n, n < 16 ? 16 : n, 0, {0}};
+            ((create_fn)(game_base() + MC_CREATE_PACKET))(&packet, PACKET_SKIN);      /* it comes with an empty skin */
+            empty = readable(packet.ptr, 0x98) ? PTR(packet.ptr, 0x40) : 0;
+            if (!readable(empty, 0x1F0) || !readable(PTR(packet.ptr, 0x48), 16) || U64(empty, 0x30) || U64(empty, 0x38) != 15 || U64(empty, 0x58) != 15) { give_back(packet.ctrl); return 0; }
+            ((copy_fn)(game_base() + copy))(empty + 0x20, &from);
+        }
+        uint8_t *owner = PTR(packet.ptr, 0x48), *old = PTR(e, 0x58);
+        __atomic_add_fetch((int32_t *)(owner + 8), 1, __ATOMIC_ACQ_REL);
+        PTR(e, 0x50) = empty; PTR(e, 0x58) = owner;
+        give_back(old);
+    }
+    give_back(packet.ctrl);
+    return (empty ? empty : skin) + 0x20;
+}
 /* Once a tick: is the one on that should be? */
 static void room_skin_tick(uint8_t *lp) {
     typedef uint8_t *(*holder_fn)(void *);
@@ -186,27 +210,36 @@ static void room_skin_tick(uint8_t *lp) {
     typedef void *(*new_fn)(uint64_t);
     uint32_t drop = ROOMY(MC_SKIN_DROP), make = ROOMY(MC_SKIN_MAKE), wear = ROOMY(MC_SKIN_WEAR), copy = ROOMY(MC_NAME_COPY), tell = ROOMY(MC_LOOK_TELL), side, body = ROOMY(VT_BODY);
     uint8_t *ref = PTR(lp, OFF_PLAYER_SKIN), *skin = drop && make && wear && copy && tell && body ? room_mine(lp, &side) : 0, *ci = PTR(dll_base(), RVA_CLIENT_INSTANCE);
-    if (g_lr.given_to != lp) { g_lr.given_to = lp; g_lr.given[0] = 0; g_lr.given_wait = 60; g_lr.given_ref = 0; g_lr.mark[0] = g_lr.to_share = 0; g_me_other = 0; }      /* another world: the game gave you your own again */
+    if (g_lr.given_to != lp) { g_lr.given_to = lp; g_lr.given[0] = 0; g_lr.given_wait = 60; g_lr.given_ref = 0; g_lr.mark[0] = g_lr.to_share = 0; g_lr.again = 0; g_me_other = 0; }      /* another world: the game gave you your own again */
     if (g_lr.given_wait > 0) { g_lr.given_wait--; return; }
     if (!skin || !readable(ci, 8)) return;
-    if (text_is(g_lr.skin, g_lr.given)) return;
+    uint64_t n, full;
+    char *id = tag_text(skin + 0x20, &n), *whole = tag_text(skin, &full);
+    int reset = 0;
+    if (text_is(g_lr.skin, g_lr.given)) {
+        /* servers put the one on again that you came with, when they send you elsewhere. Another one you chose yourself in the Dressing Room: it stays */
+        if (!g_lr.skin[0] || !id || room_ours(skin) || n != length(g_lr.first) || !text_is(id, g_lr.first)) return;
+        reset = 1;
+    }
     g_lr.given_wait = 10;
     room_skins_read();
     const RoomSkin *s = g_lr.skin[0] ? room_skin(g_lr.skin) : 0;
-    uint64_t n, full;
-    char *id = tag_text(skin + 0x20, &n), *whole = tag_text(skin, &full);
     uint32_t size = side * side * 4;
     if (!id || (g_lr.skin[0] && !s)) { for (int i = 0; i < 64; i++) g_lr.given[i] = g_lr.skin[i]; return; }      /* not there any more: leave it */
-    if (g_lr.given_ref != skin && !room_ours(skin)) {         /* the one the game gave you, or you chose in the Dressing Room: kept */
+    if (!room_ours(skin)) {         /* the one the game gave you, or you chose in the Dressing Room: kept */
         if (g_lr.own_size < size) { g_lr.own = CALL(new_fn, RVA_OPERATOR_NEW)(size); g_lr.own_size = g_lr.own ? size : 0; }
         if (!g_lr.own) return;
         memcpy(g_lr.own, PTR(skin, SKIN_PIXELS), size);
+        g_lr.first[0] = 0;
+        if (n < sizeof g_lr.first) { for (uint64_t i = 0; i < n; i++) g_lr.first[i] = id[i]; g_lr.first[n] = 0; }
     }
-    g_lr.given_ref = skin;
     uint8_t *holder = (*(holder_fn *)(*(uint8_t **)lp + body))(lp), *cape = PTR(lp, OFF_PLAYER_CAPE);
     char look[256];
     if (!readable(holder, 8) || !room_look(ci, id, n, look, sizeof look)) return;
-    ((drop_fn)(game_base() + drop))(ci, skin + 0x20);
+    uint8_t *old = room_part(ci, skin, id, n, copy);
+    if (!old) { for (int i = 0; i < 64; i++) g_lr.given[i] = g_lr.skin[i]; lk_log("skin: what is drawn of yours was not found", 0, 0, 0); return; }      /* better the old one than purple */
+    g_lr.given_ref = skin;
+    ((drop_fn)(game_base() + drop))(ci, old);
     const char *shape = str_at(skin + SKIN_SHAPE, 128, &full);
     int slim = shape && contains(shape, full, "slim", 4);
     if (s) room_paint(PTR(skin, SKIN_PIXELS), side, slim, s); else memcpy(PTR(skin, SKIN_PIXELS), g_lr.own, size);
@@ -225,7 +258,9 @@ static void room_skin_tick(uint8_t *lp) {
     ((wear_fn)(game_base() + wear))(ci, lp, ref);
     for (int i = 0; i < 64; i++) g_lr.given[i] = g_lr.skin[i];
     g_me_other = g_lr.skin[0] != 0;
-    g_lr.given_at = g_lk.now; g_lr.to_share = 1;
+    g_lr.given_at = g_lk.now;
+    g_lr.to_share = !reset || (g_lk.now - g_lr.shared_at > 10000 && g_lr.again < 3);      /* a server that answers in this way each time is not asked for ever */
+    if (reset) g_lr.again++;
     g_lk.skin = 0;
     lk_log("skin: another one is on, number ", g_lr.given_turn, 0, 0);
 }
